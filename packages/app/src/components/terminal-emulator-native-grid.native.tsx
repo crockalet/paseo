@@ -28,6 +28,7 @@ import {
   createNativeTerminalOutputDrain,
   type NativeTerminalOutputDrain,
 } from "../terminal/native-renderer/headless-terminal-output-drain";
+import type { PaseoTerminalWheel } from "../../modules/paseo-terminal";
 import { TerminalGridView } from "../terminal/native-renderer/terminal-grid-view.native";
 import type { TerminalGridCellMetrics } from "../terminal/native-renderer/terminal-grid-metrics";
 import {
@@ -83,18 +84,6 @@ const DEFAULT_XTERM_THEME: ITheme = {
   foreground: "#e6e6e6",
   cursor: "#e6e6e6",
 };
-interface DesktopWheelLike {
-  nativeEvent: {
-    offsetX: number;
-    offsetY: number;
-    deltaY: number;
-    deltaMode: 0 | 1;
-    shiftKey: boolean;
-    altKey: boolean;
-    ctrlKey: boolean;
-  };
-  stopPropagation: () => void;
-}
 
 function initialNativeTerminalSize(): TerminalMeasuredSize {
   return { rows: MIN_NATIVE_TERMINAL_ROWS, cols: MIN_NATIVE_TERMINAL_COLS };
@@ -785,15 +774,13 @@ function NativeTerminalEmulator({
   }, []);
 
   const handleWheel = useCallback(
-    (event: DesktopWheelLike) => {
-      const data = event.nativeEvent;
-      const handled = desktopPointer?.wheel({
-        point: { x: data.offsetX, y: data.offsetY },
-        deltaY: data.deltaY,
-        deltaMode: data.deltaMode,
-        modifiers: { shift: data.shiftKey, alt: data.altKey, ctrl: data.ctrlKey },
+    (wheel: PaseoTerminalWheel) => {
+      desktopPointer?.wheel({
+        point: { x: wheel.x, y: wheel.y },
+        deltaY: wheel.deltaY,
+        deltaMode: wheel.deltaMode === 1 ? 1 : 0,
+        modifiers: { shift: wheel.shift, alt: wheel.alt, ctrl: wheel.ctrl },
       });
-      if (handled) event.stopPropagation();
     },
     [desktopPointer],
   );
@@ -859,17 +846,13 @@ function NativeTerminalEmulator({
       style={styles.nativeGrid}
       selection={selectionRange}
       onCellMetricsChange={handleCellMetricsChange}
+      onWheel={TERMINAL_DESKTOP_POINTER ? handleWheel : undefined}
     />
   ) : null;
 
   return (
     <View onLayout={handleLayout} style={rootStyle} testID={testId}>
-      <View
-        {...panResponder.panHandlers}
-        accessible={false}
-        {...(TERMINAL_DESKTOP_POINTER ? { onWheel: handleWheel } : {})}
-        style={styles.nativeSurface}
-      >
+      <View {...panResponder.panHandlers} accessible={false} style={styles.nativeSurface}>
         {terminalGrid}
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {handles.map((handle) => (

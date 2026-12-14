@@ -13,6 +13,7 @@ import {
   PaseoTerminalView,
   type PaseoTerminalCellMetrics,
   type PaseoTerminalTheme,
+  type PaseoTerminalWheel,
 } from "../../../modules/paseo-terminal";
 import {
   createTerminalCellStyleResolver,
@@ -38,6 +39,7 @@ export interface TerminalGridViewProps {
   style?: StyleProp<ViewStyle>;
   selection?: TerminalSelectionRange | null;
   onCellMetricsChange?: (metrics: TerminalGridCellMetrics) => void;
+  onWheel?: (wheel: PaseoTerminalWheel) => void;
 }
 
 function resolveVisibleCols(input: {
@@ -62,6 +64,7 @@ export function TerminalGridView({
   style,
   selection = null,
   onCellMetricsChange,
+  onWheel,
 }: TerminalGridViewProps) {
   const { fontScale } = useWindowDimensions();
   const [cellWidth, setCellWidth] = useState<number | null>(null);
@@ -115,6 +118,7 @@ export function TerminalGridView({
         fontFamily={resolvedFontFamily}
         fontSize={fontSize * fontScale}
         onCellMetrics={handleCellMetrics}
+        onWheel={onWheel}
         style={styles.surface}
       />
     </View>

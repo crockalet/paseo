@@ -50,6 +50,19 @@ export interface PaseoTerminalCellMetrics {
   cellHeight: number;
 }
 
+/** A desktop wheel over the grid, in DOM terms: positive `deltaY` scrolls toward newer output; x and y are grid-relative. */
+export interface PaseoTerminalWheel {
+  deltaX: number;
+  deltaY: number;
+  /** 0 = pixels, 1 = lines. */
+  deltaMode: number;
+  x: number;
+  y: number;
+  shift: boolean;
+  alt: boolean;
+  ctrl: boolean;
+}
+
 export const PASEO_TERMINAL_STYLE_FLAGS = {
   bold: 1,
   italic: 2,

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use frame::{cell_selected, decode_row, layout_row, Row};
 use gpui::{
-    canvas, div, fill, font, point, px, rgba, size, AnyElement, App, Bounds, ContentMask, Font,
+    canvas, div, fill, font, point, px, rgba, size, AnyElement, App, Bounds, ContentMask, Font, HitboxBehavior, ScrollDelta, ScrollEvent, DispatchPhase,
     FontFallbacks, FontStyle, FontWeight, Hsla, IntoElement, PathBuilder, ShapedLine, SharedString, Styled, StrikethroughStyle, TextAlign, TextRun,
     UnderlineStyle, Window,
 };
@@ -202,8 +202,8 @@ impl PaseoTerminalSpec for Terminal {
         let cache = self.cache.clone();
         let events = self.events.clone();
         canvas(
-            |_bounds, _window, _cx| (),
-            move |bounds, _, window, cx| paint(&scene, &cache, &reported, &events, bounds, window, cx),
+            |bounds, window, _cx| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, cx| paint(&scene, &cache, &reported, &events, bounds, hitbox, window, cx),
         )
         .size_full()
         .into_any_element()
@@ -343,12 +343,44 @@ fn paint_glyph(window: &mut Window, glyph: glyphs::Glyph, rect: &frame::CellRect
     }
 }
 
+/// The renderer's own wheel path picks the last-painted node, which is an app-wide overlay host, so the grid listens itself.
+/// `is_hovered_at` honours later `BlockMouse` hitboxes, so menus and dialogs above the grid still win.
+fn install_wheel(events: &PaseoTerminalEventSender, bounds: Bounds<gpui::Pixels>, hitbox: gpui::Hitbox, window: &mut Window) {
+    let events = events.clone();
+    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !hitbox.is_hovered_at(event.position, window) {
+            return;
+        }
+        let (dx, dy, mode) = match event.delta {
+            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y), 0),
+            ScrollDelta::Lines(delta) => (delta.x, delta.y, 1),
+        };
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        let local = event.position - bounds.origin;
+        // GPUI's positive y moves content down (toward older output); DOM's deltaY is the opposite.
+        events.terminal_wheel(OnTerminalWheel {
+            delta_x: -dx,
+            delta_y: -dy,
+            delta_mode: mode,
+            x: f32::from(local.x),
+            y: f32::from(local.y),
+            shift: event.modifiers.shift,
+            alt: event.modifiers.alt,
+            ctrl: event.modifiers.control,
+        });
+        cx.stop_propagation();
+    });
+}
+
 fn paint(
     scene: &Scene,
     cache: &RowCache,
     reported: &Cell<(f32, f32)>,
     events: &PaseoTerminalEventSender,
     bounds: Bounds<gpui::Pixels>,
+    hitbox: gpui::Hitbox,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -374,6 +406,7 @@ fn paint(
         }
     }
 
+    install_wheel(events, bounds, hitbox, window);
     let origin = bounds.origin;
     let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(origin.x + px(x), origin.y + px(y)), size(px(w), px(h)));
     let origin_key = input::origin_key(&bounds);

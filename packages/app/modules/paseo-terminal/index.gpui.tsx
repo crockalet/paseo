@@ -2,7 +2,12 @@ import { useCallback, useMemo, type ComponentProps } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 
 import PaseoTerminalNative from "../../gpui/paseo-terminal/src/PaseoTerminalNativeComponent";
-import type { PaseoTerminalCellMetrics, PaseoTerminalFrame, PaseoTerminalTheme } from "./contract";
+import type {
+  PaseoTerminalCellMetrics,
+  PaseoTerminalFrame,
+  PaseoTerminalTheme,
+  PaseoTerminalWheel,
+} from "./contract";
 import { encodeTerminalFrame } from "./frame-encoding";
 
 export * from "./contract";
@@ -16,12 +21,14 @@ export interface PaseoTerminalViewProps {
   /** Font size in points after the system font scale is applied. */
   fontSize: number;
   onCellMetrics?: (metrics: PaseoTerminalCellMetrics) => void;
+  onWheel?: (wheel: PaseoTerminalWheel) => void;
   style?: StyleProp<ViewStyle>;
 }
 
 export function PaseoTerminalView({
   frame,
   onCellMetrics,
+  onWheel,
   style,
   ...props
 }: PaseoTerminalViewProps) {
@@ -38,6 +45,10 @@ export function PaseoTerminalView({
     (event: { nativeEvent: PaseoTerminalCellMetrics }) => onCellMetrics?.(event.nativeEvent),
     [onCellMetrics],
   );
+  const handleWheel = useCallback(
+    (event: { nativeEvent: PaseoTerminalWheel }) => onWheel?.(event.nativeEvent),
+    [onWheel],
+  );
   return (
     <PaseoTerminalNative
       {...props}
@@ -45,6 +56,7 @@ export function PaseoTerminalView({
       style={style as NativeStyle}
       frame={nativeFrame}
       onCellMetrics={handleCellMetrics}
+      onTerminalWheel={onWheel ? handleWheel : undefined}
     />
   );
 }
