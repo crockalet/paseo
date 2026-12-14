@@ -215,10 +215,7 @@ describe("desktop pointer", () => {
     pointer.wheel({ point: { x: 0, y: 0 }, deltaY: -3, deltaMode: 1 });
     setMode({ applicationCursorKeys: true });
     pointer.wheel({ point: { x: 0, y: 0 }, deltaY: 2, deltaMode: 1 });
-    expect(log).toEqual([
-      `send ${JSON.stringify("\x1b[A".repeat(3))}`,
-      `send ${JSON.stringify("\x1bOB".repeat(2))}`,
-    ]);
+    expect(log).toEqual([`send ${JSON.stringify("\x1b[A")}`, `send ${JSON.stringify("\x1bOB")}`]);
   });
 
   it("reports the wheel when mouse tracking is on, even on the alternate screen", () => {
@@ -227,16 +224,22 @@ describe("desktop pointer", () => {
     expect(log).toEqual(['send "\\u001b[<64;2;2M"']);
   });
 
-  it("sends one report per wheel event, however far it scrolled", () => {
+  it("sends at most one report per wheel event", () => {
     const { pointer, log } = harness({ protocol: "vt200", sgr: true });
     pointer.wheel({ point: { x: 15, y: 25 }, deltaY: -400, deltaMode: 0 });
-    pointer.wheel({ point: { x: 15, y: 25 }, deltaY: 3, deltaMode: 0 });
     pointer.wheel({ point: { x: 15, y: 25 }, deltaY: 5, deltaMode: 1 });
-    expect(log).toEqual([
-      'send "\\u001b[<64;2;2M"',
-      'send "\\u001b[<65;2;2M"',
-      'send "\\u001b[<65;2;2M"',
-    ]);
+    expect(log).toEqual(['send "\\u001b[<64;2;2M"', 'send "\\u001b[<65;2;2M"']);
+  });
+
+  it("adds up small trackpad deltas instead of reporting each one", () => {
+    const { pointer, log } = harness({ protocol: "vt200", sgr: true });
+    // 3 px of a 20 px cell, damped to 0.3, crosses one row after 23 events.
+    for (let i = 0; i < 22; i++) {
+      pointer.wheel({ point: { x: 15, y: 25 }, deltaY: 3, deltaMode: 0 });
+    }
+    expect(log).toEqual([]);
+    pointer.wheel({ point: { x: 15, y: 25 }, deltaY: 3, deltaMode: 0 });
+    expect(log).toEqual(['send "\\u001b[<65;2;2M"']);
   });
 
   it("sends the release of a reported press before typing or a cancel clears it", () => {

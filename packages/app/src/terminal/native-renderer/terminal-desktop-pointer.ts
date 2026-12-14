@@ -197,6 +197,21 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
     press = null;
   }
 
+  function consumeWheel(input: TerminalWheelInput, cellHeight: number, toProgram: boolean): number {
+    const lineMode = input.deltaMode === 1;
+    let delta = lineMode ? input.deltaY : input.deltaY / Math.max(1, cellHeight);
+    // xterm.js MouseService damps small trackpad deltas that go to a program.
+    if (toProgram && !lineMode && Math.abs(input.deltaY) < 50) delta *= 0.3;
+    wheelRemainder += delta;
+    const rows = Math.trunc(wheelRemainder);
+    wheelRemainder -= rows;
+    if (lineMode && rows === 0 && input.deltaY !== 0) {
+      wheelRemainder = 0;
+      return input.deltaY > 0 ? 1 : -1;
+    }
+    return rows;
+  }
+
   return {
     press(point: TerminalPointerPoint, modifiers: TerminalPointerModifiers = {}) {
       stopTimer();
@@ -289,34 +304,22 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
     wheel(input: TerminalWheelInput): boolean {
       const geometry = ports.getGeometry();
       if (!geometry || ports.isCovered?.()) return false;
-      const reporting = ports.getModeState().protocol !== "none" && !input.modifiers?.shift;
-      if (reporting) {
-        // xterm.js sends one report per wheel event, however far it scrolled.
-        if (input.deltaY !== 0) {
-          report(input.deltaY < 0 ? "wheelUp" : "wheelDown", input.point, input.modifiers ?? {});
-        }
-        return true;
-      }
-      const raw =
-        input.deltaMode === 1
-          ? input.deltaY
-          : input.deltaY / Math.max(1, geometry.metrics.cellHeight);
-      wheelRemainder += raw;
-      let rows = Math.trunc(wheelRemainder);
-      wheelRemainder -= rows;
-      if (input.deltaMode === 1 && rows === 0 && input.deltaY !== 0) {
-        rows = input.deltaY > 0 ? 1 : -1;
-        wheelRemainder = 0;
-      }
-      if (rows === 0) return true;
-      const count = Math.min(MAX_WHEEL_ROWS, Math.abs(rows));
-      const towardOlder = rows < 0;
       const mode = ports.getModeState();
-      if (mode.alternateScreen) {
-        const prefix = mode.applicationCursorKeys ? "\x1bO" : "\x1b[";
-        ports.send(`${prefix}${towardOlder ? "A" : "B"}`.repeat(count));
+      const reporting = mode.protocol !== "none" && !input.modifiers?.shift;
+      const toProgram = reporting || mode.alternateScreen;
+      const rows = consumeWheel(input, geometry.metrics.cellHeight, toProgram);
+      if (rows === 0) return true;
+      const towardOlder = rows < 0;
+      // A program gets one report or arrow per event that crosses a row, as in xterm.js.
+      if (reporting) {
+        report(towardOlder ? "wheelUp" : "wheelDown", input.point, input.modifiers ?? {});
         return true;
       }
+      if (mode.alternateScreen) {
+        ports.send(`${mode.applicationCursorKeys ? "\x1bO" : "\x1b["}${towardOlder ? "A" : "B"}`);
+        return true;
+      }
+      const count = Math.min(MAX_WHEEL_ROWS, Math.abs(rows));
       ports.onScroll(towardOlder ? "up" : "down", count);
       return true;
     },
