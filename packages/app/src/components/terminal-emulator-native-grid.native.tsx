@@ -411,6 +411,22 @@ function NativeTerminalEmulator({
     [claimActiveTerminalSize],
   );
 
+  const pasteText = useCallback(
+    (text: string) => {
+      if (text.length === 0) {
+        return;
+      }
+      claimActiveTerminalSizeForAction("paste");
+      callbacksRef.current.onInput?.(
+        encodeTerminalPaste({
+          text,
+          bracketedPaste: inputModeTrackerRef.current.getState().bracketedPaste ?? false,
+        }),
+      );
+    },
+    [claimActiveTerminalSizeForAction],
+  );
+
   useImperativeHandle(
     ref,
     (): TerminalEmulatorHandle => ({
@@ -419,18 +435,7 @@ function NativeTerminalEmulator({
         enqueueOutputText(text);
       },
       replay: (event) => outputDrainRef.current?.replay(event),
-      paste: (text: string) => {
-        if (text.length === 0) {
-          return;
-        }
-        claimActiveTerminalSizeForAction("paste");
-        callbacksRef.current.onInput?.(
-          encodeTerminalPaste({
-            text,
-            bracketedPaste: inputModeTrackerRef.current.getState().bracketedPaste ?? false,
-          }),
-        );
-      },
+      paste: pasteText,
       copySelection: async (clipboard: TerminalClipboardWriter): Promise<string> => {
         const terminal = terminalRef.current;
         if (!terminal) {
@@ -465,6 +470,7 @@ function NativeTerminalEmulator({
       enqueueOutputText,
       claimActiveTerminalSize,
       claimActiveTerminalSizeForAction,
+      pasteText,
       clearSelection,
       resetInputModeTracker,
       schedulePaint,
@@ -757,6 +763,7 @@ function NativeTerminalEmulator({
           isKeyboardVisible={isKeyboardVisible}
           onFocus={handleTerminalFocus}
           onInput={handleTerminalInput}
+          onPaste={pasteText}
           onTerminalKey={handleNativeTerminalKey}
         />
       </View>
