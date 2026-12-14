@@ -93,6 +93,8 @@ export interface TerminalDesktopPointerPorts {
   onSelectionExtend(coordinate: TerminalBufferCoordinate): void;
   onScroll(direction: "up" | "down", rows: number): void;
   send(data: string): void;
+  /** True while a menu or dialog is open over the app; the wheel then belongs to it. */
+  isCovered?(): boolean;
   now(): number;
   schedule(callback: () => void, delay: number): number;
   cancel(timer: number): void;
@@ -275,7 +277,7 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
 
     wheel(input: TerminalWheelInput): boolean {
       const geometry = ports.getGeometry();
-      if (!geometry) return false;
+      if (!geometry || ports.isCovered?.()) return false;
       const raw =
         input.deltaMode === 1
           ? input.deltaY

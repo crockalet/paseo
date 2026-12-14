@@ -13,7 +13,7 @@ const plain: TerminalMouseModeState = {
   applicationCursorKeys: false,
 };
 
-function harness(mode: Partial<TerminalMouseModeState> = {}) {
+function harness(mode: Partial<TerminalMouseModeState> = {}, covered = false) {
   const log: string[] = [];
   let clock = 1000;
   let state = { ...plain, ...mode };
@@ -29,6 +29,7 @@ function harness(mode: Partial<TerminalMouseModeState> = {}) {
     onSelectionExtend: (c) => log.push(`extend ${c.row},${c.col}`),
     onScroll: (d, n) => log.push(`scroll ${d} ${n}`),
     send: (data) => log.push(`send ${JSON.stringify(data)}`),
+    isCovered: () => covered,
     now: () => clock,
     schedule: () => 1,
     cancel: () => {},
@@ -210,5 +211,11 @@ describe("desktop pointer", () => {
     pointer.userInput();
     pointer.move({ x: 90, y: 5 });
     expect(log).toEqual(["clear"]);
+  });
+
+  it("leaves the wheel to an open menu or dialog", () => {
+    const { pointer, log } = harness({}, true);
+    expect(pointer.wheel({ point: { x: 0, y: 0 }, deltaY: -3, deltaMode: 1 })).toBe(false);
+    expect(log).toEqual([]);
   });
 });

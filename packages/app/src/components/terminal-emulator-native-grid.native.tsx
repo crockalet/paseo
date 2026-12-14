@@ -29,6 +29,7 @@ import {
   type NativeTerminalOutputDrain,
 } from "../terminal/native-renderer/headless-terminal-output-drain";
 import type { PaseoTerminalWheel } from "../../modules/paseo-terminal";
+import { hasActiveOverlay } from "@/keyboard";
 import { TerminalGridView } from "../terminal/native-renderer/terminal-grid-view.native";
 import type { TerminalGridCellMetrics } from "../terminal/native-renderer/terminal-grid-metrics";
 import {
@@ -711,6 +712,7 @@ function NativeTerminalEmulator({
                   inputModeTrackerRef.current.getState().applicationCursorKeys === true,
               };
             },
+            isCovered: hasActiveOverlay,
             onFocus: () => {
               inputRef.current?.focus();
               claimActiveTerminalSizeForAction("focus");
