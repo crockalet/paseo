@@ -120,8 +120,12 @@ pub fn layout_row(row: &Row, row_index: u32, columns: u32, cell_width: f32, cell
 }
 
 /// The cursor block `(x, y, width, height)`: the whole cell the cursor column falls in.
+#[cfg(test)]
 pub fn cursor_rect(rows: &[Row], row: u32, col: u32, columns: u32, cell_width: f32, cell_height: f32) -> Option<(f32, f32, f32, f32)> {
-    let line = rows.get(row as usize)?;
+    cursor_rect_in(rows.get(row as usize)?, row, col, columns, cell_width, cell_height)
+}
+
+pub fn cursor_rect_in(line: &Row, row: u32, col: u32, columns: u32, cell_width: f32, cell_height: f32) -> Option<(f32, f32, f32, f32)> {
     if col >= columns {
         return None;
     }

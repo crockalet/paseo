@@ -96,7 +96,7 @@ const rows = [
     ],
     COLUMNS,
   ),
-  row([["┌──────────────┬───────────┐", MAGENTA]], COLUMNS),
+  row([["┌────────────────┬──────────┐", MAGENTA]], COLUMNS),
   row(
     [
       ["│ ", MAGENTA],
@@ -107,7 +107,17 @@ const rows = [
     ],
     COLUMNS,
   ),
-  row([["└──────────────┴───────────┘", MAGENTA]], COLUMNS),
+  row([["└────────────────┴──────────┘", MAGENTA]], COLUMNS),
+  row([["╭──────╮ ┏━━━┳━━━┓ ┌─┬─┐ ▀▄█▌▐ ▁▂▃▄▅▆▇█", CYAN]], COLUMNS),
+  row([["│ ╭──╮ │ ┃   ┃   ┃ ├─┼─┤ ▖▗▘▝ ▚▞▙▛▜▟ ▉▊▋▍▎▏", CYAN]], COLUMNS),
+  row(
+    [
+      ["╰──────╯ ┗━━━┻━━━┛ └─┴─┘ ", CYAN],
+      ["████", GREEN],
+      ["▒▒", RED, 0xff303030],
+    ],
+    COLUMNS,
+  ),
   row(
     [
       ["abcdefghijklmnopqrstuvwxyz0123456789 ", FG],
@@ -127,13 +137,13 @@ const rows = [
 const frame = {
   columns: COLUMNS,
   rows,
-  cursor: { row: 8, col: 2 },
+  cursor: { row: 11, col: 2 },
   selection: { startRow: 3, startCol: 28, endRow: 3, endCol: 40 },
 };
 
 const THEME = { background: 0xff1e1e1e, cursor: 0xffcccccc, selectionBackground: 0xff264f78 };
 
-const VIEW_STYLE = { width: 560, height: 220 };
+const VIEW_STYLE = { width: 560, height: 240 };
 
 function logMetrics(m) {
   console.log(`CELL_METRICS ${m.cellWidth}x${m.cellHeight}`);
