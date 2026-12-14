@@ -55,7 +55,9 @@ fn visible(argb: u32) -> bool {
 // The prop may be a CSS list such as `"Menlo", monospace`; GPUI takes one family.
 fn first_family(raw: &str) -> String {
     let first = raw.split(',').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
-    if first.is_empty() { "Menlo".to_owned() } else { first.to_owned() }
+    // RN's generic "monospace" is not a font name on macOS; GPUI would shape it with a proportional fallback.
+    let generic = matches!(first.to_ascii_lowercase().as_str(), "monospace" | "ui-monospace" | "sans-serif-monospace");
+    if first.is_empty() || (cfg!(target_os = "macos") && generic) { "Menlo".to_owned() } else { first.to_owned() }
 }
 
 impl Terminal {

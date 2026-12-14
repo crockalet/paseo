@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::keys::{encode, KeyAction, Mods};
-use crate::{OnFocusChange, OnTerminalInput, OnTerminalKey, PaseoTerminalInputEventSender};
+use crate::{OnFocusChange, OnTerminalInput, OnTerminalKey, OnTerminalPaste, PaseoTerminalInputEventSender};
 
 /// IME state. `marked` is text still being composed; it is sent only when the IME commits it.
 pub struct Ime {
@@ -86,7 +86,19 @@ pub fn ensure(shared: &Shared, events: &PaseoTerminalInputEventSender, window: &
     let ime = cx.new(|_| Ime { events: events.clone(), marked: String::new() });
     let on_in = events.clone();
     let on_out = events.clone();
+    let paste_handle = handle.clone();
+    let paste_events = events.clone();
+    // An interceptor, not a key handler: the app menu owns cmd+v and consumes it before key dispatch.
+    let paste = cx.intercept_keystrokes(move |event, window, cx| {
+        let stroke = &event.keystroke;
+        if stroke.modifiers.platform && stroke.key == "v" && paste_handle.is_focused(window) {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                paste_events.terminal_paste(OnTerminalPaste { text });
+            }
+        }
+    });
     let subscriptions = vec![
+        paste,
         window.on_focus_in(&handle, cx, move |_, _| on_in.focus_change(OnFocusChange { focused: true })),
         window.on_focus_out(&handle, cx, move |_, _, _| on_out.focus_change(OnFocusChange { focused: false })),
     ];
@@ -110,12 +122,6 @@ pub fn element(
             let stroke = &event.keystroke;
             let mods = Mods { ctrl: stroke.modifiers.control, alt: stroke.modifiers.alt, shift: stroke.modifiers.shift };
             if stroke.modifiers.platform {
-                if stroke.key == "v" {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        key_events.terminal_input(OnTerminalInput { data: text.replace("\r\n", "\r").replace('\n', "\r") });
-                    }
-                    cx.stop_propagation();
-                }
                 return;
             }
             match encode(&stroke.key, mods) {

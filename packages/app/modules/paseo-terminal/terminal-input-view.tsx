@@ -18,6 +18,7 @@ export interface PaseoTerminalInputKeyEvent {
 export interface PaseoTerminalInputViewProps extends ViewProps {
   onTerminalInput?: (data: string) => void;
   onTerminalKey?: (event: PaseoTerminalInputKeyEvent) => void;
+  onTerminalPaste?: (text: string) => void;
   onFocusChange?: (focused: boolean) => void;
 }
 
