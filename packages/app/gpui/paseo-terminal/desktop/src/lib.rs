@@ -25,6 +25,8 @@ struct Scene {
     columns: u32,
     rows: Vec<Rc<Row>>,
     cursor: Option<(u32, u32)>,
+    /// The cursor cell even while the program hides it; the IME anchors on it.
+    ime_cursor: Option<(u32, u32)>,
     selection: Option<((i32, i32), (i32, i32))>,
     background: u32,
     cursor_color: u32,
@@ -151,6 +153,7 @@ impl Terminal {
             sources.push(encoded.to_owned());
         }
         let cursor = frame.cursor();
+        let ime_cursor = frame.ime_cursor();
         let selection = frame.selection();
         let theme = props.theme();
         self.row_sources = sources;
@@ -158,6 +161,7 @@ impl Terminal {
             columns: frame.columns().max(0) as u32,
             rows,
             cursor: (cursor.row >= 0 && cursor.col >= 0).then_some((cursor.row as u32, cursor.col as u32)),
+            ime_cursor: (ime_cursor.row >= 0 && ime_cursor.col >= 0).then_some((ime_cursor.row as u32, ime_cursor.col as u32)),
             selection: (selection.start_row >= 0)
                 .then_some(((selection.start_row, selection.start_col), (selection.end_row, selection.end_col))),
             background: argb(theme.background),
@@ -176,6 +180,7 @@ impl PaseoTerminalSpec for Terminal {
                 columns: 0,
                 rows: Vec::new(),
                 cursor: None,
+                ime_cursor: None,
                 selection: None,
                 background: 0,
                 cursor_color: 0,
@@ -410,7 +415,7 @@ fn paint(
     let origin = bounds.origin;
     let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(origin.x + px(x), origin.y + px(y)), size(px(w), px(h)));
     let origin_key = input::origin_key(&bounds);
-    let cursor_cell = scene.cursor.map(|(row, col)| rect(col as f32 * cell_w, row as f32 * cell_h, cell_w, cell_h));
+    let cursor_cell = scene.ime_cursor.or(scene.cursor).map(|(row, col)| rect(col as f32 * cell_w, row as f32 * cell_h, cell_w, cell_h));
     input::publish_cursor(origin_key, cursor_cell);
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         if visible(scene.background) {
@@ -488,7 +493,13 @@ impl PaseoTerminalInputSpec for TerminalInput {
     }
 
     fn blur_input(&mut self, cx: &mut PaseoTerminalInputContext) {
-        cx.host_mut().with_window(|window, app| window.blur(app));
+        let shared = self.shared.clone();
+        cx.host_mut().with_window(|window, app| {
+            let owns_focus = shared.borrow().as_ref().is_some_and(|focus| focus.handle.is_focused(window));
+            if owns_focus {
+                window.blur(app);
+            }
+        });
     }
 }
 

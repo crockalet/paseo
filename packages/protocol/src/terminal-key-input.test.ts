@@ -106,4 +106,14 @@ describe("encodeTerminalKeyInput", () => {
   it("returns empty string for unsupported keys", () => {
     expect(encodeTerminalKeyInput({ key: "UnidentifiedKey" })).toBe("");
   });
+
+  it("sends home and end as SS3 in application cursor mode, like xterm.js", () => {
+    const options = {
+      inputMode: { kittyKeyboardFlags: 0, win32InputMode: false, applicationCursorKeys: true },
+    };
+    expect(encodeTerminalKeyInput({ key: "Home" }, options)).toBe("\x1bOH");
+    expect(encodeTerminalKeyInput({ key: "End" }, options)).toBe("\x1bOF");
+    expect(encodeTerminalKeyInput({ key: "End", shift: true }, options)).toBe("\x1b[1;2F");
+    expect(encodeTerminalKeyInput({ key: "Home" })).toBe("\x1b[H");
+  });
 });

@@ -28,6 +28,7 @@ export function buildTerminalFrame(input: {
     cursor: input.state.cursor.hidden
       ? null
       : { row: input.state.cursor.row, col: input.state.cursor.col },
+    imeCursor: { row: input.state.cursor.row, col: input.state.cursor.col },
     selection: input.selection
       ? toFrameSelection({ range: input.selection, firstRow: input.state.firstRow })
       : null,

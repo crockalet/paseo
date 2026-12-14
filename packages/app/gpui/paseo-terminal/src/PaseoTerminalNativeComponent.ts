@@ -16,6 +16,7 @@ interface FrameProp {
   columns: CodegenTypes.Int32;
   rows: readonly string[];
   cursor?: CursorProp;
+  imeCursor?: CursorProp;
   selection?: SelectionProp;
 }
 

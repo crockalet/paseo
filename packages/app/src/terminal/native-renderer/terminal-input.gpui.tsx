@@ -21,7 +21,7 @@ import {
   type TerminalInputHandle,
   type TerminalInputProps,
 } from "./terminal-input.types";
-import { resolveNativeTerminalKey } from "./terminal-key-events";
+import { resolveDesktopTerminalKey } from "./terminal-key-events";
 
 // GPUI desktop: a native GPUI input handles keys and IME; see modules/paseo-terminal/terminal-input-view.gpui.tsx.
 export {
@@ -129,7 +129,7 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
 
     const handleNativeTerminalKey = useCallback(
       (event: PaseoTerminalInputKeyEvent) => {
-        const key = resolveNativeTerminalKey(event.key);
+        const key = resolveDesktopTerminalKey(event.key);
         if (!key) return;
         onTerminalKey?.({
           key,

@@ -1,82 +1,75 @@
-//! Turns a GPUI keystroke into what the terminal receives. Printable keys without ctrl/alt are
-//! not handled here: they reach the IME handler, which commits composed text.
+//! Names a GPUI keystroke for JS, which applies the shared key encoder (modes, modifiers, kitty
+//! and win32 input). Printable keys without ctrl/alt are not handled here: they reach the IME
+//! handler, which commits composed text.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Mods {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
+    pub platform: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum KeyAction {
-    /// Raw bytes for the PTY.
-    Data(String),
-    /// An arrow key: JS applies the terminal's cursor-key mode and modifiers.
-    Arrow(&'static str),
+    /// A DOM-style key name (or one character) for `onTerminalKey`.
+    Key(String),
+    /// Copy or paste, which the app does itself.
+    Copy,
+    Paste,
     /// Not ours; let the IME or the app see it.
     Ignore,
 }
 
-pub fn encode(key: &str, mods: Mods) -> KeyAction {
-    let data = |s: &str| KeyAction::Data(s.to_owned());
-    match key {
-        "up" => return KeyAction::Arrow("ArrowUp"),
-        "down" => return KeyAction::Arrow("ArrowDown"),
-        "left" => return KeyAction::Arrow("ArrowLeft"),
-        "right" => return KeyAction::Arrow("ArrowRight"),
-        "enter" => return data(if mods.alt { "\x1b\r" } else { "\r" }),
-        "tab" => return data(if mods.shift { "\x1b[Z" } else { "\t" }),
-        "escape" => return data("\x1b"),
-        "backspace" => {
-            let byte = if mods.ctrl { "\x08" } else { "\x7f" };
-            return data(&if mods.alt { format!("\x1b{byte}") } else { byte.to_owned() });
+fn named(key: &str) -> Option<String> {
+    let name = match key {
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "enter" => "Enter",
+        "tab" => "Tab",
+        "escape" => "Escape",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        "insert" => "Insert",
+        _ => {
+            let number = key.strip_prefix('f')?.parse::<u8>().ok().filter(|n| (1..=12).contains(n))?;
+            return Some(format!("F{number}"));
         }
-        "delete" => return data("\x1b[3~"),
-        "home" => return data("\x1b[H"),
-        "end" => return data("\x1b[F"),
-        "pageup" => return data("\x1b[5~"),
-        "pagedown" => return data("\x1b[6~"),
-        "insert" => return data("\x1b[2~"),
-        "f1" => return data("\x1bOP"),
-        "f2" => return data("\x1bOQ"),
-        "f3" => return data("\x1bOR"),
-        "f4" => return data("\x1bOS"),
-        "f5" => return data("\x1b[15~"),
-        "f6" => return data("\x1b[17~"),
-        "f7" => return data("\x1b[18~"),
-        "f8" => return data("\x1b[19~"),
-        "f9" => return data("\x1b[20~"),
-        "f10" => return data("\x1b[21~"),
-        "f11" => return data("\x1b[23~"),
-        "f12" => return data("\x1b[24~"),
-        _ => {}
+    };
+    Some(name.to_owned())
+}
+
+/// `clipboard_chords` is the Linux and Windows rule: ctrl+shift+c/v copy and paste, and plain
+/// ctrl+v pastes. Plain ctrl+c stays a key so JS can copy a selection or interrupt, as Electron does.
+pub fn encode(key: &str, mods: Mods, clipboard_chords: bool) -> KeyAction {
+    if clipboard_chords && mods.ctrl && !mods.alt && !mods.platform {
+        match (key, mods.shift) {
+            ("c", true) => return KeyAction::Copy,
+            ("v", _) => return KeyAction::Paste,
+            _ => {}
+        }
+    }
+    if mods.platform {
+        // Only the chords macOS terminals translate; the rest belongs to the app menu.
+        return match key {
+            "left" | "right" | "backspace" if !mods.ctrl && !mods.shift => KeyAction::Key(named(key).unwrap_or_default()),
+            _ => KeyAction::Ignore,
+        };
+    }
+    if let Some(name) = named(key) {
+        return KeyAction::Key(name);
     }
     let name = if key == "space" { " " } else { key };
     let mut chars = name.chars();
-    let (Some(ch), None) = (chars.next(), chars.next()) else { return KeyAction::Ignore };
-    if mods.ctrl {
-        let code = match ch {
-            'a'..='z' | 'A'..='Z' => Some(ch.to_ascii_lowercase() as u8 - b'a' + 1),
-            ' ' | '2' | '@' => Some(0),
-            '[' => Some(0x1b),
-            '\\' => Some(0x1c),
-            ']' => Some(0x1d),
-            '6' | '^' => Some(0x1e),
-            '-' | '_' | '/' => Some(0x1f),
-            _ => None,
-        };
-        return match code {
-            Some(code) => {
-                let byte = (code as char).to_string();
-                KeyAction::Data(if mods.alt { format!("\x1b{byte}") } else { byte })
-            }
-            None => KeyAction::Ignore,
-        };
-    }
-    if mods.alt {
-        let shown = if mods.shift { ch.to_uppercase().to_string() } else { ch.to_string() };
-        return KeyAction::Data(format!("\x1b{shown}"));
+    let (Some(_), None) = (chars.next(), chars.next()) else { return KeyAction::Ignore };
+    if mods.ctrl || mods.alt {
+        return KeyAction::Key(name.to_owned());
     }
     KeyAction::Ignore
 }
@@ -85,27 +78,50 @@ pub fn encode(key: &str, mods: Mods) -> KeyAction {
 mod tests {
     use super::*;
 
-    const NONE: Mods = Mods { ctrl: false, alt: false, shift: false };
-
-    #[test]
-    fn ctrl_letters_become_control_bytes() {
-        assert_eq!(encode("c", Mods { ctrl: true, ..NONE }), KeyAction::Data("\x03".into()));
-        assert_eq!(encode("d", Mods { ctrl: true, ..NONE }), KeyAction::Data("\x04".into()));
-        assert_eq!(encode("[", Mods { ctrl: true, ..NONE }), KeyAction::Data("\x1b".into()));
+    const NONE: Mods = Mods { ctrl: false, alt: false, shift: false, platform: false };
+    fn key(name: &str) -> KeyAction {
+        KeyAction::Key(name.to_owned())
     }
 
     #[test]
-    fn named_keys() {
-        assert_eq!(encode("enter", NONE), KeyAction::Data("\r".into()));
-        assert_eq!(encode("backspace", NONE), KeyAction::Data("\x7f".into()));
-        assert_eq!(encode("tab", Mods { shift: true, ..NONE }), KeyAction::Data("\x1b[Z".into()));
-        assert_eq!(encode("up", NONE), KeyAction::Arrow("ArrowUp"));
+    fn named_keys_keep_their_modifiers_for_the_encoder() {
+        assert_eq!(encode("enter", Mods { shift: true, ..NONE }, false), key("Enter"));
+        assert_eq!(encode("f5", Mods { ctrl: true, ..NONE }, false), key("F5"));
+        assert_eq!(encode("pagedown", NONE, false), key("PageDown"));
+        assert_eq!(encode("home", NONE, false), key("Home"));
+        assert_eq!(encode("f13", NONE, false), KeyAction::Ignore);
     }
 
     #[test]
-    fn alt_prefixes_escape_and_plain_text_is_left_to_the_ime() {
-        assert_eq!(encode("b", Mods { alt: true, ..NONE }), KeyAction::Data("\x1bb".into()));
-        assert_eq!(encode("a", NONE), KeyAction::Ignore);
-        assert_eq!(encode("A", Mods { shift: true, ..NONE }), KeyAction::Ignore);
+    fn ctrl_and_alt_characters_go_to_the_encoder() {
+        assert_eq!(encode("c", Mods { ctrl: true, ..NONE }, false), key("c"));
+        assert_eq!(encode("space", Mods { ctrl: true, ..NONE }, false), key(" "));
+        assert_eq!(encode("b", Mods { alt: true, ..NONE }, false), key("b"));
+    }
+
+    #[test]
+    fn plain_text_is_left_to_the_ime() {
+        assert_eq!(encode("a", NONE, false), KeyAction::Ignore);
+        assert_eq!(encode("A", Mods { shift: true, ..NONE }, false), KeyAction::Ignore);
+    }
+
+    #[test]
+    fn cmd_passes_only_the_mac_editing_chords() {
+        let cmd = Mods { platform: true, ..NONE };
+        assert_eq!(encode("left", cmd, false), key("ArrowLeft"));
+        assert_eq!(encode("backspace", cmd, false), key("Backspace"));
+        assert_eq!(encode("c", cmd, false), KeyAction::Ignore);
+        assert_eq!(encode("enter", cmd, false), KeyAction::Ignore);
+    }
+
+    #[test]
+    fn linux_clipboard_chords_never_reach_the_shell() {
+        let ctrl = Mods { ctrl: true, ..NONE };
+        let ctrl_shift = Mods { ctrl: true, shift: true, ..NONE };
+        assert_eq!(encode("c", ctrl_shift, true), KeyAction::Copy);
+        assert_eq!(encode("v", ctrl_shift, true), KeyAction::Paste);
+        assert_eq!(encode("v", ctrl, true), KeyAction::Paste);
+        assert_eq!(encode("c", ctrl, true), key("c"));
+        assert_eq!(encode("v", ctrl, false), key("v"));
     }
 }

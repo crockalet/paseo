@@ -1,7 +1,8 @@
 export type NativeTerminalKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
 export interface NativeTerminalKeyEvent {
-  key: NativeTerminalKey;
+  /** Arrows on iOS and Android; the GPUI desktop input sends every key it does not leave to the IME. */
+  key: string;
   ctrl: boolean;
   shift: boolean;
   alt: boolean;
@@ -44,4 +45,26 @@ export function createNativeTerminalKeyEvent(
     alt: modifiers.alt ?? false,
     meta: modifiers.meta ?? false,
   };
+}
+
+const DESKTOP_NAMED_KEYS = new Set([
+  "Enter",
+  "Tab",
+  "Backspace",
+  "Escape",
+  "Home",
+  "End",
+  "Insert",
+  "Delete",
+  "PageUp",
+  "PageDown",
+  ...Array.from({ length: 12 }, (_, index) => `F${index + 1}`),
+]);
+
+/** GPUI desktop: a DOM-style key name or one character (the encoder applies ctrl and alt to it). */
+export function resolveDesktopTerminalKey(key: string): string | null {
+  const arrow = resolveNativeTerminalKey(key);
+  if (arrow) return arrow;
+  if (DESKTOP_NAMED_KEYS.has(key)) return key;
+  return key.length > 0 && [...key].length === 1 ? key : null;
 }

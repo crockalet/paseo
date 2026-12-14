@@ -5,6 +5,7 @@ import {
   Keyboard,
   type LayoutChangeEvent,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -16,6 +17,7 @@ import type { ITheme } from "@xterm/xterm";
 import {
   TerminalInputModeTracker,
   terminalInputModeStatesEqual,
+  terminalInputModeSupportsModifiedEnter,
   type TerminalInputModeState,
 } from "@getpaseo/protocol/terminal-input-mode";
 import type { TerminalEmulatorHandle, TerminalEmulatorProps } from "./terminal-emulator-contract";
@@ -53,6 +55,7 @@ import {
   terminalSelectionHandles,
   TERMINAL_SELECTION_GRIP_SIZE,
 } from "../terminal/native-renderer/terminal-selection-controller";
+import { resolveDesktopKeyEvent } from "../terminal/native-renderer/terminal-desktop-keys";
 import { createTerminalDesktopPointer } from "../terminal/native-renderer/terminal-desktop-pointer";
 import { TERMINAL_DESKTOP_POINTER } from "../terminal/native-renderer/terminal-pointer-mode";
 import { resolveNativeTerminalMountAction } from "../terminal/native-renderer/terminal-mount-policy";
@@ -65,7 +68,7 @@ import {
   shouldClaimNativeTerminalSize,
   type NativeTerminalSizeClaimAction,
 } from "../terminal/native-renderer/terminal-input-resize-policy";
-import { encodeTerminalPaste } from "../terminal/runtime/terminal-paste";
+import { encodeTerminalPaste, normalizePasteLineBreaks } from "../terminal/runtime/terminal-paste";
 import type { TerminalOutputData } from "../terminal/runtime/terminal-emulator-runtime";
 import {
   createTerminalResizePolicy,
@@ -132,6 +135,7 @@ function NativeTerminalEmulator({
   const screenModelRef = useRef<TerminalScreenModel | null>(null);
   const selectionModelRef = useRef<TerminalSelectionModel>(createTerminalSelectionModel());
   const desktopPointerRef = useRef<{ userInput: () => void } | null>(null);
+  const copySelectionToClipboardRef = useRef<() => Promise<void>>(async () => {});
   const selectionControllerRef = useRef<ReturnType<
     typeof createTerminalSelectionController
   > | null>(null);
@@ -437,7 +441,7 @@ function NativeTerminalEmulator({
       claimActiveTerminalSizeForAction("paste");
       callbacksRef.current.onInput?.(
         encodeTerminalPaste({
-          text,
+          text: TERMINAL_DESKTOP_POINTER ? normalizePasteLineBreaks(text) : text,
           bracketedPaste: inputModeTrackerRef.current.getState().bracketedPaste ?? false,
         }),
       );
@@ -536,6 +540,24 @@ function NativeTerminalEmulator({
     (event: NativeTerminalKeyEvent) => {
       followOutputOnInput();
       claimActiveTerminalSizeForAction("key");
+      if (TERMINAL_DESKTOP_POINTER) {
+        const resolution = resolveDesktopKeyEvent({
+          event,
+          isMac: Platform.OS === "macos",
+          hasSelection: selectionModelRef.current.getSnapshot().range !== null,
+          enhancedInput: terminalInputModeSupportsModifiedEnter(
+            inputModeTrackerRef.current.getState(),
+          ),
+        });
+        if (resolution.type === "data") {
+          callbacksRef.current.onInput?.(resolution.data);
+          return;
+        }
+        if (resolution.type === "copy") {
+          void copySelectionToClipboardRef.current();
+          return;
+        }
+      }
       callbacksRef.current.onTerminalKey?.(event);
     },
     [claimActiveTerminalSizeForAction, followOutputOnInput],
@@ -778,6 +800,9 @@ function NativeTerminalEmulator({
       },
     });
   }, []);
+  copySelectionToClipboardRef.current = copySelectionToClipboard;
+
+  useEffect(() => () => desktopPointer?.dispose(), [desktopPointer]);
 
   const handleWheel = useCallback(
     (wheel: PaseoTerminalWheel) => {

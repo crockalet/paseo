@@ -7,9 +7,9 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, App, AppContext, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler,
-    FocusHandle, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Subscription,
-    UTF16Selection, Window,
+    canvas, div, App, AppContext, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, InputHandler, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, Subscription,
+    TextInputConfiguration, UTF16Selection, Window,
 };
 
 use crate::keys::{encode, KeyAction, Mods};
@@ -43,6 +43,23 @@ pub fn publish_cursor(origin: OriginKey, rect: Option<Bounds<Pixels>>) {
     });
 }
 
+fn store_marked(origin: OriginKey, text: &str) {
+    if text.is_empty() {
+        clear_marked(origin);
+    } else {
+        REGISTRY.with(|r| r.borrow_mut().marked = Some((origin, text.to_owned())));
+    }
+}
+
+fn clear_marked(origin: OriginKey) {
+    REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.marked.as_ref().is_some_and(|(key, _)| *key == origin) {
+            r.marked = None;
+        }
+    });
+}
+
 pub fn marked_text(origin: OriginKey) -> Option<String> {
     REGISTRY.with(|r| r.borrow().marked.as_ref().filter(|(key, _)| *key == origin).map(|(_, text)| text.clone()))
 }
@@ -54,6 +71,12 @@ pub struct Ime {
     origin: OriginKey,
 }
 
+impl Drop for Ime {
+    fn drop(&mut self) {
+        clear_marked(self.origin);
+    }
+}
+
 fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
@@ -61,8 +84,7 @@ fn utf16_len(text: &str) -> usize {
 impl Ime {
     fn set_marked(&mut self, text: &str, window: &mut Window) {
         self.marked = text.to_owned();
-        let origin = self.origin;
-        REGISTRY.with(|r| r.borrow_mut().marked = (!text.is_empty()).then(|| (origin, text.to_owned())));
+        store_marked(self.origin, text);
         window.refresh();
     }
 
@@ -112,6 +134,67 @@ impl EntityInputHandler for Ime {
     }
 }
 
+/// The element handler with two changes the terminal needs: a held printable key repeats instead
+/// of opening the accent picker, and option stays a Meta key while a CJK input source is active.
+struct TerminalInputHandler(ElementInputHandler<Ime>);
+
+impl InputHandler for TerminalInputHandler {
+    fn selected_text_range(&mut self, ignore: bool, w: &mut Window, cx: &mut App) -> Option<UTF16Selection> {
+        self.0.selected_text_range(ignore, w, cx)
+    }
+    fn marked_text_range(&mut self, w: &mut Window, cx: &mut App) -> Option<Range<usize>> {
+        self.0.marked_text_range(w, cx)
+    }
+    fn text_for_range(&mut self, range: Range<usize>, adjusted: &mut Option<Range<usize>>, w: &mut Window, cx: &mut App) -> Option<String> {
+        self.0.text_for_range(range, adjusted, w, cx)
+    }
+    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, w: &mut Window, cx: &mut App) {
+        self.0.replace_text_in_range(range, text, w, cx)
+    }
+    fn replace_and_mark_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, sel: Option<Range<usize>>, w: &mut Window, cx: &mut App) {
+        self.0.replace_and_mark_text_in_range(range, text, sel, w, cx)
+    }
+    fn unmark_text(&mut self, w: &mut Window, cx: &mut App) {
+        self.0.unmark_text(w, cx)
+    }
+    fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut App) {
+        self.0.paste(item, w, cx)
+    }
+    fn bounds_for_range(&mut self, range: Range<usize>, w: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
+        self.0.bounds_for_range(range, w, cx)
+    }
+    fn selection_bounds_for_range(&mut self, range: Range<usize>, w: &mut Window, cx: &mut App) -> Vec<Bounds<Pixels>> {
+        self.0.selection_bounds_for_range(range, w, cx)
+    }
+    fn character_index_for_point(&mut self, point: gpui::Point<Pixels>, w: &mut Window, cx: &mut App) -> Option<usize> {
+        self.0.character_index_for_point(point, w, cx)
+    }
+    fn set_selected_text_range(&mut self, range: Range<usize>, w: &mut Window, cx: &mut App) {
+        self.0.set_selected_text_range(range, w, cx)
+    }
+    fn element_bounds(&mut self, w: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
+        self.0.element_bounds(w, cx)
+    }
+    fn text_length_utf16(&mut self, w: &mut Window, cx: &mut App) -> Option<usize> {
+        self.0.text_length_utf16(w, cx)
+    }
+    fn accepts_text_input(&mut self, w: &mut Window, cx: &mut App) -> bool {
+        self.0.accepts_text_input(w, cx)
+    }
+    fn text_input_editable_range(&mut self, w: &mut Window, cx: &mut App) -> Option<Range<usize>> {
+        self.0.text_input_editable_range(w, cx)
+    }
+    fn text_input_configuration(&mut self, w: &mut Window, cx: &mut App) -> TextInputConfiguration {
+        self.0.text_input_configuration(w, cx)
+    }
+    fn apple_press_and_hold_enabled(&mut self) -> bool {
+        false
+    }
+    fn prefers_ime_for_printable_keys(&mut self, w: &mut Window, cx: &mut App) -> bool {
+        !w.modifiers().alt && self.0.prefers_ime_for_printable_keys(w, cx)
+    }
+}
+
 pub struct Focus {
     pub handle: FocusHandle,
     pub ime: Entity<Ime>,
@@ -119,6 +202,12 @@ pub struct Focus {
 }
 
 pub type Shared = Rc<RefCell<Option<Focus>>>;
+
+fn paste_clipboard(events: &PaseoTerminalInputEventSender, cx: &mut App) {
+    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        events.terminal_paste(OnTerminalPaste { text });
+    }
+}
 
 pub fn ensure(shared: &Shared, events: &PaseoTerminalInputEventSender, window: &mut Window, cx: &mut App) -> (FocusHandle, Entity<Ime>) {
     if let Some(focus) = shared.borrow().as_ref() {
@@ -130,6 +219,7 @@ pub fn ensure(shared: &Shared, events: &PaseoTerminalInputEventSender, window: &
     let on_out = events.clone();
     let paste_handle = handle.clone();
     let paste_events = events.clone();
+    let out_ime = ime.clone();
     // An interceptor, not a key handler: the app menu owns cmd+v and cmd+c and consumes them before key dispatch.
     let paste = cx.intercept_keystrokes(move |event, window, cx| {
         let stroke = &event.keystroke;
@@ -137,9 +227,7 @@ pub fn ensure(shared: &Shared, events: &PaseoTerminalInputEventSender, window: &
             return;
         }
         if stroke.key == "v" {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                paste_events.terminal_paste(OnTerminalPaste { text });
-            }
+            paste_clipboard(&paste_events, cx);
         } else if stroke.key == "c" {
             paste_events.terminal_copy(OnTerminalCopy { requested: true });
         }
@@ -147,7 +235,10 @@ pub fn ensure(shared: &Shared, events: &PaseoTerminalInputEventSender, window: &
     let subscriptions = vec![
         paste,
         window.on_focus_in(&handle, cx, move |_, _| on_in.focus_change(OnFocusChange { focused: true })),
-        window.on_focus_out(&handle, cx, move |_, _, _| on_out.focus_change(OnFocusChange { focused: false })),
+        window.on_focus_out(&handle, cx, move |_, window, cx| {
+            out_ime.update(cx, |ime, _| ime.set_marked("", window));
+            on_out.focus_change(OnFocusChange { focused: false });
+        }),
     ];
     *shared.borrow_mut() = Some(Focus { handle: handle.clone(), ime: ime.clone(), _subscriptions: subscriptions });
     (handle, ime)
@@ -167,17 +258,19 @@ pub fn element(
         .track_focus(&handle)
         .on_key_down(move |event, _window, cx| {
             let stroke = &event.keystroke;
-            let mods = Mods { ctrl: stroke.modifiers.control, alt: stroke.modifiers.alt, shift: stroke.modifiers.shift };
-            if stroke.modifiers.platform {
-                return;
-            }
-            match encode(&stroke.key, mods) {
-                KeyAction::Data(data) => {
-                    key_events.terminal_input(OnTerminalInput { data });
+            let mods = Mods { ctrl: stroke.modifiers.control, alt: stroke.modifiers.alt, shift: stroke.modifiers.shift, platform: stroke.modifiers.platform };
+            // The app menu owns cmd+c and cmd+v on macOS, where the interceptor handles them.
+            match encode(&stroke.key, mods, !cfg!(target_os = "macos")) {
+                KeyAction::Key(key) => {
+                    key_events.terminal_key(OnTerminalKey { key, ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt, meta: mods.platform });
                     cx.stop_propagation();
                 }
-                KeyAction::Arrow(key) => {
-                    key_events.terminal_key(OnTerminalKey { key: key.to_owned(), ctrl: mods.ctrl, shift: mods.shift, alt: mods.alt, meta: false });
+                KeyAction::Copy => {
+                    key_events.terminal_copy(OnTerminalCopy { requested: true });
+                    cx.stop_propagation();
+                }
+                KeyAction::Paste => {
+                    paste_clipboard(&key_events, cx);
                     cx.stop_propagation();
                 }
                 KeyAction::Ignore => {}
@@ -189,9 +282,29 @@ pub fn element(
                 move |bounds, _, window, cx| {
                     let origin = origin_key(&bounds);
                     ime.update(cx, |ime, _| ime.origin = origin);
-                    window.handle_input(&paint_handle, ElementInputHandler::new(bounds, ime.clone()), cx);
+                    window.handle_input(&paint_handle, TerminalInputHandler(ElementInputHandler::new(bounds, ime.clone())), cx);
                 },
             )
             .size_full(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composition_shows_only_at_its_own_terminal_and_clears() {
+        store_marked((10, 20), "にほ");
+        assert_eq!(marked_text((10, 20)).as_deref(), Some("にほ"));
+        assert_eq!(marked_text((300, 20)), None);
+        // Another terminal's focus-out or drop must not wipe this one's composition.
+        clear_marked((300, 20));
+        assert_eq!(marked_text((10, 20)).as_deref(), Some("にほ"));
+        clear_marked((10, 20));
+        assert_eq!(marked_text((10, 20)), None);
+        store_marked((10, 20), "a");
+        store_marked((10, 20), "");
+        assert_eq!(marked_text((10, 20)), None);
+    }
 }

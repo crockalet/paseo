@@ -191,9 +191,9 @@ function encodeNavigationKey(
     case "ArrowLeft":
       return encodeArrowKey("D", input, options);
     case "Home":
-      return csiWithModifier("H", input);
+      return encodeArrowKey("H", input, options);
     case "End":
-      return csiWithModifier("F", input);
+      return encodeArrowKey("F", input, options);
     case "Insert":
       return csiTilde(2, input);
     case "Delete":

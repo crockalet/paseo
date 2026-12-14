@@ -10,6 +10,8 @@ export interface PaseoTerminalFrame {
   columns: number;
   rows: PaseoTerminalRow[];
   cursor: PaseoTerminalCursor | null;
+  /** Where the cursor is even when the program hides it: the GPUI desktop IME anchors on it. */
+  imeCursor?: PaseoTerminalCursor;
   selection: PaseoTerminalSelection | null;
 }
 

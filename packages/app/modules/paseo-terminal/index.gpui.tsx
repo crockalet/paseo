@@ -38,6 +38,7 @@ export function PaseoTerminalView({
     return {
       ...encoded,
       cursor: encoded.cursor ?? { row: -1, col: -1 },
+      imeCursor: frame.imeCursor ?? { row: -1, col: -1 },
       selection: encoded.selection ?? { startRow: -1, startCol: -1, endRow: -1, endCol: -1 },
     };
   }, [frame]);
