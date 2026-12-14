@@ -15,6 +15,7 @@ const plain: TerminalMouseModeState = {
 
 function harness(mode: Partial<TerminalMouseModeState> = {}, covered = false) {
   const log: string[] = [];
+  const cancelled = { count: 0 };
   let clock = 1000;
   let state = { ...plain, ...mode };
   const ports: TerminalDesktopPointerPorts = {
@@ -32,10 +33,13 @@ function harness(mode: Partial<TerminalMouseModeState> = {}, covered = false) {
     isCovered: () => covered,
     now: () => clock,
     schedule: () => 1,
-    cancel: () => {},
+    cancel: () => {
+      cancelled.count += 1;
+    },
   };
   return {
     log,
+    cancelled,
     pointer: createTerminalDesktopPointer(ports),
     tick: (ms: number) => (clock += ms),
     setMode: (next: Partial<TerminalMouseModeState>) => (state = { ...state, ...next }),
@@ -85,6 +89,32 @@ describe("encodeTerminalMouseReport", () => {
         modifiers: { ctrl: true },
       }),
     ).toBe("\x1b[<81;1;1M");
+  });
+
+  it("drops default-encoding reports that would need a byte above 127", () => {
+    const state = { ...plain, protocol: "vt200" as const };
+    expect(encodeTerminalMouseReport({ action: "press", col: 94, row: 0, state })).not.toBeNull();
+    expect(encodeTerminalMouseReport({ action: "press", col: 95, row: 0, state })).toBeNull();
+    expect(encodeTerminalMouseReport({ action: "press", col: 0, row: 95, state })).toBeNull();
+    // The largest code (wheel with every modifier) still fits.
+    expect(
+      encodeTerminalMouseReport({
+        action: "wheelUp",
+        col: 0,
+        row: 0,
+        state,
+        modifiers: { shift: true, alt: true, ctrl: true },
+      }),
+    ).toBe("\x1b[M" + String.fromCharCode(124, 33, 33));
+    expect(
+      encodeTerminalMouseReport({
+        action: "wheelUp",
+        col: 0,
+        row: 0,
+        state: { ...state, sgr: true },
+        modifiers: { shift: true, alt: true, ctrl: true },
+      }),
+    ).toBe("\x1b[<92;1;1M");
   });
 
   it("drops cells past the default encoding's range", () => {
@@ -195,6 +225,42 @@ describe("desktop pointer", () => {
     const { pointer, log } = harness({ protocol: "vt200", sgr: true, alternateScreen: true });
     pointer.wheel({ point: { x: 15, y: 25 }, deltaY: -1, deltaMode: 1 });
     expect(log).toEqual(['send "\\u001b[<64;2;2M"']);
+  });
+
+  it("sends one report per wheel event, however far it scrolled", () => {
+    const { pointer, log } = harness({ protocol: "vt200", sgr: true });
+    pointer.wheel({ point: { x: 15, y: 25 }, deltaY: -400, deltaMode: 0 });
+    pointer.wheel({ point: { x: 15, y: 25 }, deltaY: 3, deltaMode: 0 });
+    pointer.wheel({ point: { x: 15, y: 25 }, deltaY: 5, deltaMode: 1 });
+    expect(log).toEqual([
+      'send "\\u001b[<64;2;2M"',
+      'send "\\u001b[<65;2;2M"',
+      'send "\\u001b[<65;2;2M"',
+    ]);
+  });
+
+  it("sends the release of a reported press before typing or a cancel clears it", () => {
+    const typed = harness({ protocol: "drag", sgr: true });
+    typed.pointer.press({ x: 15, y: 25 });
+    typed.log.length = 0;
+    typed.pointer.userInput();
+    expect(typed.log).toEqual(['send "\\u001b[<0;2;2m"', "clear"]);
+
+    const cancelled = harness({ protocol: "vt200", sgr: true });
+    cancelled.pointer.press({ x: 15, y: 25 });
+    cancelled.log.length = 0;
+    cancelled.pointer.cancel();
+    cancelled.pointer.cancel();
+    expect(cancelled.log).toEqual(['send "\\u001b[<0;2;2m"']);
+  });
+
+  it("stops the edge-scroll timer when disposed", () => {
+    const { pointer, cancelled } = harness();
+    pointer.press({ x: 15, y: 25 });
+    pointer.move({ x: 15, y: 150 });
+    const before = cancelled.count;
+    pointer.dispose();
+    expect(cancelled.count).toBe(before + 1);
   });
 
   it("drops the selection on user input, as xterm.js does", () => {

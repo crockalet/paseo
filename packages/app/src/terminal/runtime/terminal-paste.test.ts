@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { encodeTerminalPaste, pasteTerminalClipboard } from "./terminal-paste";
+import {
+  encodeTerminalPaste,
+  normalizePasteLineBreaks,
+  pasteTerminalClipboard,
+} from "./terminal-paste";
 
 describe("terminal paste encoding", () => {
   it("sends pasted text unchanged when bracketed paste mode is off", () => {
@@ -46,5 +50,11 @@ describe("terminal paste encoding", () => {
 
     expect(pasted).toEqual([]);
     expect(result).toBe(false);
+  });
+});
+
+describe("normalizePasteLineBreaks", () => {
+  it("turns CRLF and LF into CR like xterm.js", () => {
+    expect(normalizePasteLineBreaks("a\r\nb\nc\rd")).toBe("a\rb\rc\rd");
   });
 });

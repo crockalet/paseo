@@ -74,8 +74,10 @@ export function encodeTerminalMouseReport(input: {
   if (state.sgr) {
     return `\x1b[<${code};${col};${row}${action === "release" ? "m" : "M"}`;
   }
-  if (col > 223 || row > 223) return null;
   const encoded = action === "release" ? (code & ~3) | 3 : code;
+  // The daemon takes input as UTF-8 text, so a byte above 127 would arrive as two. xterm sends
+  // it as a binary event, which this transport has no way to carry; drop the report instead.
+  if (32 + encoded > 127 || 32 + col > 127 || 32 + row > 127) return null;
   return `\x1b[M${String.fromCharCode(32 + encoded, 32 + col, 32 + row)}`;
 }
 
@@ -186,6 +188,15 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
     if (press) timer = ports.schedule(edgeTick, EDGE_SCROLL_MS);
   }
 
+  // A program that saw the press must also see the release, or it stays in a drag.
+  function endPress(point?: TerminalPointerPoint) {
+    stopTimer();
+    if (press?.reported && ports.getModeState().protocol !== "x10") {
+      report("release", point ?? press.point, press.modifiers);
+    }
+    press = null;
+  }
+
   return {
     press(point: TerminalPointerPoint, modifiers: TerminalPointerModifiers = {}) {
       stopTimer();
@@ -256,28 +267,36 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
     },
 
     release(point?: TerminalPointerPoint) {
-      stopTimer();
-      if (press?.reported && ports.getModeState().protocol !== "x10") {
-        report("release", point ?? press.point, press.modifiers);
-      }
-      press = null;
+      endPress(point);
     },
 
     cancel() {
-      stopTimer();
-      press = null;
+      endPress();
     },
 
     // xterm.js drops the selection on any user input (SelectionService onUserInput).
     userInput() {
+      endPress();
+      ports.onSelectionClear();
+    },
+
+    /** Stops the edge-scroll timer and forgets a held press; call when the view goes away. */
+    dispose() {
       stopTimer();
       press = null;
-      ports.onSelectionClear();
     },
 
     wheel(input: TerminalWheelInput): boolean {
       const geometry = ports.getGeometry();
       if (!geometry || ports.isCovered?.()) return false;
+      const reporting = ports.getModeState().protocol !== "none" && !input.modifiers?.shift;
+      if (reporting) {
+        // xterm.js sends one report per wheel event, however far it scrolled.
+        if (input.deltaY !== 0) {
+          report(input.deltaY < 0 ? "wheelUp" : "wheelDown", input.point, input.modifiers ?? {});
+        }
+        return true;
+      }
       const raw =
         input.deltaMode === 1
           ? input.deltaY
@@ -293,12 +312,6 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
       const count = Math.min(MAX_WHEEL_ROWS, Math.abs(rows));
       const towardOlder = rows < 0;
       const mode = ports.getModeState();
-      const modifiers = input.modifiers ?? {};
-      if (mode.protocol !== "none" && !modifiers.shift) {
-        for (let i = 0; i < count; i++)
-          report(towardOlder ? "wheelUp" : "wheelDown", input.point, modifiers);
-        return true;
-      }
       if (mode.alternateScreen) {
         const prefix = mode.applicationCursorKeys ? "\x1bO" : "\x1b[";
         ports.send(`${prefix}${towardOlder ? "A" : "B"}`.repeat(count));

@@ -38,3 +38,8 @@ export async function pasteTerminalClipboard(input: PasteTerminalClipboardInput)
   input.terminal.paste(text);
   return true;
 }
+
+/** xterm.js turns every line break of a paste into CR, bracketed or not. */
+export function normalizePasteLineBreaks(text: string): string {
+  return text.replace(/\r?\n/g, "\r");
+}
