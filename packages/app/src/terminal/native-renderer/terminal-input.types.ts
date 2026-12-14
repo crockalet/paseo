@@ -22,6 +22,8 @@ export interface TerminalInputProps {
   onTerminalKey?: (event: NativeTerminalKeyEvent) => void;
   /** GPUI desktop only: the clipboard text, so the grid can apply bracketed paste. */
   onPaste?: (text: string) => void;
+  /** GPUI desktop only: cmd+c while the input has focus. */
+  onCopy?: () => void;
   style?: StyleProp<ViewStyle & TextStyle>;
 }
 

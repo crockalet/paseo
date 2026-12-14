@@ -35,7 +35,7 @@ export {
 
 export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>(
   function TerminalInput(
-    { isKeyboardVisible, onFocus, onInput, onPaste, onTerminalKey, style },
+    { isKeyboardVisible, onFocus, onInput, onPaste, onCopy, onTerminalKey, style },
     ref,
   ) {
     const nativeRef = useRef<PaseoTerminalInputViewHandle>(null);
@@ -152,6 +152,7 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
         onTerminalInput={handleTerminalInput}
         onTerminalKey={handleNativeTerminalKey}
         onTerminalPaste={handleTerminalPaste}
+        onTerminalCopy={onCopy}
         style={inputStyle}
         testID="terminal-native-input"
       />

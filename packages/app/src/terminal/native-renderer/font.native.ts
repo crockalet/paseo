@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import { resolveTerminalFontFamily } from "../runtime/terminal-font";
+import { TERMINAL_DESKTOP_POINTER } from "./terminal-pointer-mode";
 
 const IOS_LOADED_MONO_FAMILIES: ReadonlySet<string> = new Set(["courier", "courier new", "menlo"]);
 
@@ -50,6 +51,8 @@ function loadedNativeFontFamily(family: string): string | null {
 
 export function resolveNativeTerminalFontFamily(fontFamily: string | undefined): string {
   const stack = resolveTerminalFontFamily(fontFamily);
+  // The GPUI painter picks the first installed family of the stack itself.
+  if (TERMINAL_DESKTOP_POINTER) return stack;
   const loadedFamily = splitFontStack(stack)
     .map(loadedNativeFontFamily)
     .find((family): family is string => family !== null);

@@ -19,6 +19,28 @@ function expectedBenchmarkLine(index: number): string {
 }
 
 describe("native headless terminal state", () => {
+  test("exposes mouse tracking, SGR encoding and the alternate screen", async () => {
+    const terminal = createNativeHeadlessTerminal({ rows: 5, cols: COLS });
+
+    expect(terminal.getMouseModeState()).toEqual({
+      protocol: "none",
+      sgr: false,
+      alternateScreen: false,
+    });
+    await terminal.write("\x1b[?1002h\x1b[?1006h\x1b[?1049h");
+    expect(terminal.getMouseModeState()).toEqual({
+      protocol: "drag",
+      sgr: true,
+      alternateScreen: true,
+    });
+    await terminal.write("\x1b[?1002l\x1b[?1006l\x1b[?1049l");
+    expect(terminal.getMouseModeState()).toEqual({
+      protocol: "none",
+      sgr: false,
+      alternateScreen: false,
+    });
+  });
+
   test("exposes application cursor key mode from headless xterm", async () => {
     const terminal = createNativeHeadlessTerminal({ rows: 5, cols: COLS });
 

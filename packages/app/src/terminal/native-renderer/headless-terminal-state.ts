@@ -27,6 +27,7 @@ export interface NativeHeadlessTerminal {
   write(data: NativeTerminalWriteData): Promise<void>;
   getViewportState(input?: TerminalViewportStateInput): TerminalViewportState;
   getInputModeState(): NativeHeadlessTerminalInputModeState;
+  getMouseModeState(): NativeHeadlessTerminalMouseModeState;
   getBufferBounds(): TerminalBufferBounds;
   getBufferWindow(input: TerminalBufferWindowInput): TerminalBufferWindow;
   resize(input: { rows: number; cols: number }): void;
@@ -37,6 +38,12 @@ export interface NativeHeadlessTerminal {
 export interface NativeHeadlessTerminalInputModeState {
   applicationCursorKeys: boolean;
   bracketedPaste: boolean;
+}
+
+export interface NativeHeadlessTerminalMouseModeState {
+  protocol: "none" | "x10" | "vt200" | "drag" | "any";
+  sgr: boolean;
+  alternateScreen: boolean;
 }
 
 export interface TerminalBufferWindowInput {
@@ -95,6 +102,7 @@ interface XtermCoreService {
 interface HeadlessTerminalWithCore {
   _core?: {
     coreService?: XtermCoreService;
+    mouseStateService?: { activeEncoding?: string };
     _bufferService?: {
       buffer?: {
         lines?: {
@@ -264,6 +272,18 @@ function extractInputModeState(
   };
 }
 
+function extractMouseModeState(
+  terminal: HeadlessTerminalInstance,
+): NativeHeadlessTerminalMouseModeState {
+  const encoding = (terminal as unknown as HeadlessTerminalWithCore)._core?.mouseStateService
+    ?.activeEncoding;
+  return {
+    protocol: terminal.modes.mouseTrackingMode,
+    sgr: encoding === "SGR",
+    alternateScreen: terminal.buffer.active.type === "alternate",
+  };
+}
+
 function extractViewportState(
   terminal: HeadlessTerminalInstance,
   coordinateEpoch: number,
@@ -357,6 +377,9 @@ export function createNativeHeadlessTerminal(
     },
     getInputModeState(): NativeHeadlessTerminalInputModeState {
       return extractInputModeState(terminal);
+    },
+    getMouseModeState(): NativeHeadlessTerminalMouseModeState {
+      return extractMouseModeState(terminal);
     },
     getBufferBounds(): TerminalBufferBounds {
       return extractBufferBounds(terminal, coordinateEpoch, getActiveCoordinateStorage().oldestRow);

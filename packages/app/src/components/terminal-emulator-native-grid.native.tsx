@@ -1,4 +1,5 @@
 import Svg, { Path } from "react-native-svg";
+import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
@@ -50,6 +51,8 @@ import {
   terminalSelectionHandles,
   TERMINAL_SELECTION_GRIP_SIZE,
 } from "../terminal/native-renderer/terminal-selection-controller";
+import { createTerminalDesktopPointer } from "../terminal/native-renderer/terminal-desktop-pointer";
+import { TERMINAL_DESKTOP_POINTER } from "../terminal/native-renderer/terminal-pointer-mode";
 import { resolveNativeTerminalMountAction } from "../terminal/native-renderer/terminal-mount-policy";
 import { type NativeTerminalKeyEvent } from "../terminal/native-renderer/terminal-key-events";
 import {
@@ -80,6 +83,19 @@ const DEFAULT_XTERM_THEME: ITheme = {
   foreground: "#e6e6e6",
   cursor: "#e6e6e6",
 };
+interface DesktopWheelLike {
+  nativeEvent: {
+    offsetX: number;
+    offsetY: number;
+    deltaY: number;
+    deltaMode: 0 | 1;
+    shiftKey: boolean;
+    altKey: boolean;
+    ctrlKey: boolean;
+  };
+  stopPropagation: () => void;
+}
+
 function initialNativeTerminalSize(): TerminalMeasuredSize {
   return { rows: MIN_NATIVE_TERMINAL_ROWS, cols: MIN_NATIVE_TERMINAL_COLS };
 }
@@ -411,11 +427,20 @@ function NativeTerminalEmulator({
     [claimActiveTerminalSize],
   );
 
+  const followOutputOnInput = useCallback(() => {
+    if (!TERMINAL_DESKTOP_POINTER || terminalScreenRef.current?.scroll.mode !== "scrolled") return;
+    const terminal = terminalRef.current;
+    const model = screenModelRef.current;
+    if (!terminal || !model) return;
+    commitTerminalScreen(model.returnToBottom({ visibleRows: resolveVisibleRows(terminal) }));
+  }, [commitTerminalScreen, resolveVisibleRows]);
+
   const pasteText = useCallback(
     (text: string) => {
       if (text.length === 0) {
         return;
       }
+      followOutputOnInput();
       claimActiveTerminalSizeForAction("paste");
       callbacksRef.current.onInput?.(
         encodeTerminalPaste({
@@ -424,7 +449,7 @@ function NativeTerminalEmulator({
         }),
       );
     },
-    [claimActiveTerminalSizeForAction],
+    [claimActiveTerminalSizeForAction, followOutputOnInput],
   );
 
   useImperativeHandle(
@@ -507,18 +532,20 @@ function NativeTerminalEmulator({
 
   const handleTerminalInput = useCallback(
     (data: string) => {
+      followOutputOnInput();
       claimActiveTerminalSizeForAction("text");
       callbacksRef.current.onInput?.(data);
     },
-    [claimActiveTerminalSizeForAction],
+    [claimActiveTerminalSizeForAction, followOutputOnInput],
   );
 
   const handleNativeTerminalKey = useCallback(
     (event: NativeTerminalKeyEvent) => {
+      followOutputOnInput();
       claimActiveTerminalSizeForAction("key");
       callbacksRef.current.onTerminalKey?.(event);
     },
-    [claimActiveTerminalSizeForAction],
+    [claimActiveTerminalSizeForAction, followOutputOnInput],
   );
 
   const focusTerminalFromTap = useCallback(() => {
@@ -614,12 +641,12 @@ function NativeTerminalEmulator({
   );
 
   const beginSelectionAtPoint = useCallback(
-    (point: { x: number; y: number }) => {
+    (point: { x: number; y: number; coordinate?: TerminalBufferCoordinate }) => {
       const terminal = terminalRef.current;
       if (!terminal) {
         return;
       }
-      const coordinate = resolveSelectionCoordinate(point);
+      const coordinate = point.coordinate ?? resolveSelectionCoordinate(point);
       if (!coordinate) {
         return;
       }
@@ -673,6 +700,104 @@ function NativeTerminalEmulator({
   );
   selectionControllerRef.current = selectionController;
 
+  const desktopPointer = useMemo(
+    () =>
+      TERMINAL_DESKTOP_POINTER
+        ? createTerminalDesktopPointer({
+            getGeometry: () => {
+              const viewport = resolveSelectionViewport();
+              const metrics = metricsRef.current;
+              return viewport && metrics ? { viewport, metrics } : null;
+            },
+            getModeState: () => {
+              const mouse = terminalRef.current?.getMouseModeState();
+              return {
+                protocol: mouse?.protocol ?? "none",
+                sgr: mouse?.sgr ?? false,
+                alternateScreen: mouse?.alternateScreen ?? false,
+                applicationCursorKeys:
+                  inputModeTrackerRef.current.getState().applicationCursorKeys === true,
+              };
+            },
+            onFocus: () => {
+              inputRef.current?.focus();
+              claimActiveTerminalSizeForAction("focus");
+            },
+            onSelectionClear: clearSelection,
+            onSelectionStart: (coordinate, kind) => {
+              const terminal = terminalRef.current;
+              if (!terminal) return;
+              const bounds = terminal.getBufferBounds();
+              if (kind === "word") {
+                beginSelectionAtPoint({ x: -1, y: -1, coordinate });
+                return;
+              }
+              let snapshot = selectionModelRef.current.begin({
+                coordinate: kind === "line" ? { row: coordinate.row, col: 0 } : coordinate,
+                bounds,
+              });
+              if (kind === "line") {
+                snapshot = selectionModelRef.current.update({
+                  coordinate: { row: coordinate.row, col: Math.max(0, bounds.cols - 1) },
+                  bounds,
+                });
+              }
+              commitSelectionRange(snapshot.range);
+            },
+            onSelectionExtend: (coordinate) => {
+              const terminal = terminalRef.current;
+              if (!terminal) return;
+              commitSelectionRange(
+                selectionModelRef.current.update({ coordinate, bounds: terminal.getBufferBounds() })
+                  .range,
+              );
+            },
+            onScroll: applyScroll,
+            send: (data) => callbacksRef.current.onInput?.(data),
+            now: () => Date.now(),
+            schedule: (callback, delay) => setTimeout(callback, delay) as unknown as number,
+            cancel: (timer) => clearTimeout(timer),
+          })
+        : null,
+    [
+      applyScroll,
+      beginSelectionAtPoint,
+      claimActiveTerminalSizeForAction,
+      clearSelection,
+      commitSelectionRange,
+      resolveSelectionViewport,
+    ],
+  );
+
+  const copySelectionToClipboard = useCallback(async () => {
+    const terminal = terminalRef.current;
+    const selection = selectionModelRef.current.getSnapshot().range;
+    if (!terminal || !selection) return;
+    await copyTerminalSelection({
+      terminal,
+      selection,
+      clipboard: {
+        writeText: async (text) => {
+          await Clipboard.setStringAsync(text);
+        },
+      },
+    });
+  }, []);
+
+  const handleWheel = useCallback(
+    (event: DesktopWheelLike) => {
+      const data = event.nativeEvent;
+      const handled = desktopPointer?.wheel({
+        point: { x: data.offsetX, y: data.offsetY },
+        deltaY: data.deltaY,
+        deltaMode: data.deltaMode,
+        modifiers: { shift: data.shiftKey, alt: data.altKey, ctrl: data.ctrlKey },
+      });
+      if (handled) event.stopPropagation();
+    },
+    [desktopPointer],
+  );
+
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -681,17 +806,35 @@ function NativeTerminalEmulator({
         onPanResponderGrant: (event) => {
           const point = { x: event.nativeEvent.locationX, y: event.nativeEvent.locationY };
           gestureStartRef.current = point;
+          if (desktopPointer) {
+            const native = event.nativeEvent as unknown as Record<string, unknown>;
+            desktopPointer.press(point, {
+              shift: native.shiftKey === true,
+              alt: native.altKey === true,
+              ctrl: native.ctrlKey === true,
+            });
+            return;
+          }
           selectionController.press(point);
         },
-        onPanResponderMove: (_event, gesture) =>
-          selectionController.move({
+        onPanResponderMove: (_event, gesture) => {
+          const point = {
             x: gestureStartRef.current.x + gesture.dx,
             y: gestureStartRef.current.y + gesture.dy,
-          }),
-        onPanResponderRelease: () => selectionController.release(),
-        onPanResponderTerminate: () => selectionController.cancel(),
+          };
+          if (desktopPointer) desktopPointer.move(point);
+          else selectionController.move(point);
+        },
+        onPanResponderRelease: () => {
+          if (desktopPointer) desktopPointer.release();
+          else selectionController.release();
+        },
+        onPanResponderTerminate: () => {
+          if (desktopPointer) desktopPointer.cancel();
+          else selectionController.cancel();
+        },
       }),
-    [selectionController],
+    [desktopPointer, selectionController],
   );
 
   const backgroundColor = xtermTheme.background ?? "#0b0b0b";
@@ -704,7 +847,7 @@ function NativeTerminalEmulator({
   const isScrolled = terminalScreen?.scroll.mode === "scrolled";
   const viewport = resolveSelectionViewport();
   const handles =
-    viewport && cellMetrics
+    !TERMINAL_DESKTOP_POINTER && viewport && cellMetrics
       ? terminalSelectionHandles({ range: selectionRange, viewport, metrics: cellMetrics })
       : [];
   const terminalGrid = terminalState ? (
@@ -721,7 +864,12 @@ function NativeTerminalEmulator({
 
   return (
     <View onLayout={handleLayout} style={rootStyle} testID={testId}>
-      <View {...panResponder.panHandlers} accessible={false} style={styles.nativeSurface}>
+      <View
+        {...panResponder.panHandlers}
+        accessible={false}
+        {...(TERMINAL_DESKTOP_POINTER ? { onWheel: handleWheel } : {})}
+        style={styles.nativeSurface}
+      >
         {terminalGrid}
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {handles.map((handle) => (
@@ -764,6 +912,7 @@ function NativeTerminalEmulator({
           onFocus={handleTerminalFocus}
           onInput={handleTerminalInput}
           onPaste={pasteText}
+          onCopy={TERMINAL_DESKTOP_POINTER ? copySelectionToClipboard : undefined}
           onTerminalKey={handleNativeTerminalKey}
         />
       </View>

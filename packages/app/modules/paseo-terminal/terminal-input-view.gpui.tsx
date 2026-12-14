@@ -21,7 +21,15 @@ export const PaseoTerminalInputView = forwardRef<
   PaseoTerminalInputViewHandle,
   PaseoTerminalInputViewProps
 >(function PaseoTerminalInputView(
-  { onTerminalInput, onTerminalKey, onTerminalPaste, onFocusChange, style, ...props },
+  {
+    onTerminalInput,
+    onTerminalKey,
+    onTerminalPaste,
+    onTerminalCopy,
+    onFocusChange,
+    style,
+    ...props
+  },
   ref,
 ) {
   const nativeRef = useRef<ComponentRef<typeof PaseoTerminalInputNative>>(null);
@@ -52,6 +60,7 @@ export const PaseoTerminalInputView = forwardRef<
     (event: { nativeEvent: { text: string } }) => onTerminalPaste?.(event.nativeEvent.text),
     [onTerminalPaste],
   );
+  const handleCopy = useCallback(() => onTerminalCopy?.(), [onTerminalCopy]);
   const handleFocus = useCallback(
     (event: { nativeEvent: { focused: boolean } }) => onFocusChange?.(event.nativeEvent.focused),
     [onFocusChange],
@@ -67,6 +76,7 @@ export const PaseoTerminalInputView = forwardRef<
       onTerminalInput={handleInput}
       onTerminalKey={handleKey}
       onTerminalPaste={handlePaste}
+      onTerminalCopy={handleCopy}
       onFocusChange={handleFocus}
     />
   );

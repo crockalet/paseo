@@ -8,12 +8,13 @@ mod input;
 mod keys;
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use frame::{cell_selected, decode_row, layout_row, Row};
 use gpui::{
-    canvas, div, fill, font, point, px, rgba, size, AnyElement, App, Bounds, ContentMask, FontStyle,
-    FontWeight, Hsla, IntoElement, PathBuilder, ShapedLine, SharedString, Styled, StrikethroughStyle, TextAlign, TextRun,
+    canvas, div, fill, font, point, px, rgba, size, AnyElement, App, Bounds, ContentMask, Font,
+    FontFallbacks, FontStyle, FontWeight, Hsla, IntoElement, PathBuilder, ShapedLine, SharedString, Styled, StrikethroughStyle, TextAlign, TextRun,
     UnderlineStyle, Window,
 };
 use react_native_gpui::host_component::register_component;
@@ -52,12 +53,89 @@ fn visible(argb: u32) -> bool {
     argb >> 24 != 0
 }
 
-// The prop may be a CSS list such as `"Menlo", monospace`; GPUI takes one family.
-fn first_family(raw: &str) -> String {
-    let first = raw.split(',').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
-    // RN's generic "monospace" is not a font name on macOS; GPUI would shape it with a proportional fallback.
-    let generic = matches!(first.to_ascii_lowercase().as_str(), "monospace" | "ui-monospace" | "sans-serif-monospace");
-    if first.is_empty() || (cfg!(target_os = "macos") && generic) { "Menlo".to_owned() } else { first.to_owned() }
+/// The families a font stack such as `"JetBrains Mono", "Menlo", monospace` resolves to on this machine.
+pub struct FontChoice {
+    primary: String,
+    /// Installed families after the primary one, tried for glyphs it lacks.
+    fallbacks: Vec<String>,
+    /// A Nerd Font or symbols font; private-use glyphs are shaped with it.
+    symbols: Option<String>,
+}
+
+impl FontChoice {
+    fn font(&self) -> Font {
+        let mut font = font(SharedString::from(self.primary.clone()));
+        if !self.fallbacks.is_empty() {
+            font.fallbacks = Some(FontFallbacks::from_fonts(self.fallbacks.clone()));
+        }
+        font
+    }
+
+    fn symbols_font(&self) -> Option<Font> {
+        self.symbols.as_ref().map(|name| font(SharedString::from(name.clone())))
+    }
+}
+
+fn strip_quotes(entry: &str) -> &str {
+    entry.trim().trim_matches(|c| c == '"' || c == '\'')
+}
+
+fn is_generic_monospace(name: &str) -> bool {
+    matches!(name.to_ascii_lowercase().as_str(), "monospace" | "ui-monospace" | "sans-serif-monospace")
+}
+
+fn looks_like_symbols_font(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("nerd font") || lower.ends_with(" nf") || lower.contains(" nfm") || lower.starts_with("symbols nerd")
+}
+
+/// Pure so it can be tested: `installed` is the platform's family list.
+pub fn choose_fonts(raw: &str, installed: &[String]) -> FontChoice {
+    let find = |wanted: &str| installed.iter().find(|name| name.eq_ignore_ascii_case(wanted)).cloned();
+    let mut stack: Vec<String> = Vec::new();
+    for entry in raw.split(',').map(strip_quotes).filter(|e| !e.is_empty()) {
+        // RN's generic "monospace" is not a font name on macOS; GPUI would shape it with a proportional fallback.
+        let name = if cfg!(target_os = "macos") && is_generic_monospace(entry) { "Menlo" } else { entry };
+        if let Some(found) = find(name) {
+            if !stack.contains(&found) {
+                stack.push(found);
+            }
+        }
+    }
+    let primary = if stack.is_empty() { "Menlo".to_owned() } else { stack.remove(0) };
+    // A dedicated symbols font is narrower in scope than a patched text font, so prefer it for private-use glyphs.
+    let symbols = ["Symbols Nerd Font Mono", "Symbols Nerd Font"]
+        .iter()
+        .find_map(|name| find(name))
+        .or_else(|| stack.iter().find(|name| looks_like_symbols_font(name)).cloned())
+        .or_else(|| looks_like_symbols_font(&primary).then(|| primary.clone()))
+        .or_else(|| installed.iter().filter(|name| looks_like_symbols_font(name)).min_by_key(|name| (!name.to_ascii_lowercase().contains("font mono"), name.len())).cloned());
+    let mut fallbacks = stack;
+    if let Some(symbols) = &symbols {
+        if *symbols != primary && !fallbacks.contains(symbols) {
+            fallbacks.push(symbols.clone());
+        }
+    }
+    FontChoice { primary, fallbacks, symbols }
+}
+
+thread_local! {
+    static FONT_CHOICES: RefCell<HashMap<String, Rc<FontChoice>>> = RefCell::new(HashMap::new());
+}
+
+fn fonts_for(raw: &str, window: &Window) -> Rc<FontChoice> {
+    FONT_CHOICES.with(|choices| {
+        if let Some(found) = choices.borrow().get(raw) {
+            return found.clone();
+        }
+        let choice = Rc::new(choose_fonts(raw, &window.text_system().all_font_names()));
+        choices.borrow_mut().insert(raw.to_owned(), choice.clone());
+        choice
+    })
+}
+
+fn is_private_use(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
 }
 
 impl Terminal {
@@ -85,7 +163,7 @@ impl Terminal {
             background: argb(theme.background),
             cursor_color: argb(theme.cursor),
             selection_color: argb(theme.selection_background),
-            family: first_family(props.font_family()),
+            family: props.font_family().to_owned(),
             font_size: props.font_size().max(1.0),
         });
     }
@@ -159,7 +237,9 @@ fn build_row(
     window: &mut Window,
 ) -> RowDraw {
     let text_system = window.text_system().clone();
-    let base = font(SharedString::from(scene.family.clone()));
+    let choice = fonts_for(&scene.family, window);
+    let base = choice.font();
+    let symbols = choice.symbols_font();
     let font_size = px(scene.font_size);
     let cursor_col = scene.cursor.filter(|&(r, _)| r == index).map(|(_, c)| c);
     let cursor = cursor_col.and_then(|c| frame::cursor_rect_in(row, index, c, scene.columns, cell_w, cell_h));
@@ -187,7 +267,10 @@ fn build_row(
         }
         let blank = text.trim().is_empty() && !decorated;
         let line = (glyph.is_none() && !blank).then(|| {
-            let mut run_font = base.clone();
+            let mut run_font = match &symbols {
+                Some(symbols) if text.chars().any(is_private_use) => symbols.clone(),
+                _ => base.clone(),
+            };
             if rect.flags & frame::FLAG_BOLD != 0 {
                 run_font.weight = FontWeight::BOLD;
             }
@@ -270,7 +353,7 @@ fn paint(
     cx: &mut App,
 ) {
     let text_system = window.text_system().clone();
-    let base = font(SharedString::from(scene.family.clone()));
+    let base = fonts_for(&scene.family, window).font();
     let font_size = px(scene.font_size);
     let font_id = text_system.resolve_font(&base);
     let cell_w = text_system.advance(font_id, font_size, 'M').map_or(scene.font_size * 0.6, |s| f32::from(s.width));
@@ -293,6 +376,9 @@ fn paint(
 
     let origin = bounds.origin;
     let rect = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(origin.x + px(x), origin.y + px(y)), size(px(w), px(h)));
+    let origin_key = input::origin_key(&bounds);
+    let cursor_cell = scene.cursor.map(|(row, col)| rect(col as f32 * cell_w, row as f32 * cell_h, cell_w, cell_h));
+    input::publish_cursor(origin_key, cursor_cell);
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         if visible(scene.background) {
             window.paint_quad(fill(bounds, color(scene.background)));
@@ -322,6 +408,21 @@ fn paint(
                     let _ = line.paint(at, px(cell_h), TextAlign::Left, None, window, cx);
                 }
             }
+        }
+        if let (Some(cell), Some(marked)) = (cursor_cell, input::marked_text(origin_key)) {
+            let cells: f32 = marked.chars().map(|c| if c.is_ascii() { 1.0 } else { 2.0 }).sum();
+            window.paint_quad(fill(Bounds::new(cell.origin, size(px(cells * cell_w), px(cell_h))), color(scene.background)));
+            let shared = SharedString::from(marked);
+            let run = TextRun {
+                len: shared.len(),
+                font: base.clone(),
+                color: color(DEFAULT_FOREGROUND),
+                background_color: None,
+                underline: Some(UnderlineStyle { thickness: px(1.0), color: None, wavy: false }),
+                strikethrough: None,
+            };
+            let line = text_system.shape_line(shared, font_size, &[run], None);
+            let _ = line.paint(cell.origin, px(cell_h), TextAlign::Left, None, window, cx);
         }
     });
 }
@@ -361,4 +462,45 @@ impl PaseoTerminalInputSpec for TerminalInput {
 pub fn rn_gpui_register() {
     register_component(paseo_terminal_input_component::<TerminalInput>());
     register_component(paseo_terminal_component::<Terminal>());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_fonts;
+
+    fn installed(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn takes_the_first_installed_family_of_the_stack() {
+        let choice = choose_fonts("\"JetBrains Mono\", 'Fira Code', Menlo, monospace", &installed(&["Fira Code", "Menlo"]));
+        assert_eq!(choice.primary, "Fira Code");
+        assert!(choice.fallbacks.contains(&"Menlo".to_owned()));
+    }
+
+    #[test]
+    fn falls_back_to_menlo_when_nothing_in_the_stack_is_installed() {
+        let choice = choose_fonts("Nope, Other", &installed(&["Menlo"]));
+        assert_eq!(choice.primary, "Menlo");
+    }
+
+    #[test]
+    fn finds_a_nerd_font_for_private_use_glyphs() {
+        let all = installed(&["Menlo", "JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono"]);
+        let choice = choose_fonts("Menlo, monospace", &all);
+        assert_eq!(choice.symbols.as_deref(), Some("JetBrainsMono Nerd Font Mono"));
+        assert!(choice.fallbacks.contains(&"JetBrainsMono Nerd Font Mono".to_owned()));
+    }
+
+    #[test]
+    fn prefers_a_symbols_only_font() {
+        let all = installed(&["Menlo", "Symbols Nerd Font Mono", "JetBrainsMono Nerd Font Mono"]);
+        assert_eq!(choose_fonts("Menlo", &all).symbols.as_deref(), Some("Symbols Nerd Font Mono"));
+    }
+
+    #[test]
+    fn has_no_symbols_font_when_none_is_installed() {
+        assert_eq!(choose_fonts("Menlo", &installed(&["Menlo"])).symbols, None);
+    }
 }

@@ -2,6 +2,7 @@
 //! `onTerminalInput` / `onTerminalKey` events the Android input view already sends.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -12,12 +13,45 @@ use gpui::{
 };
 
 use crate::keys::{encode, KeyAction, Mods};
-use crate::{OnFocusChange, OnTerminalInput, OnTerminalKey, OnTerminalPaste, PaseoTerminalInputEventSender};
+use crate::{OnFocusChange, OnTerminalInput, OnTerminalCopy, OnTerminalKey, OnTerminalPaste, PaseoTerminalInputEventSender};
+
+/// Where a painter and its input meet: both sit at the same window origin, so that origin is the key.
+/// The painter draws the composition at its cursor, and the IME places its candidate window there.
+pub type OriginKey = (i32, i32);
+
+#[derive(Default)]
+struct Registry {
+    cursors: HashMap<OriginKey, Bounds<Pixels>>,
+    marked: Option<(OriginKey, String)>,
+}
+
+thread_local! {
+    static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
+}
+
+pub fn origin_key(bounds: &Bounds<Pixels>) -> OriginKey {
+    (f32::from(bounds.origin.x).round() as i32, f32::from(bounds.origin.y).round() as i32)
+}
+
+pub fn publish_cursor(origin: OriginKey, rect: Option<Bounds<Pixels>>) {
+    REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        match rect {
+            Some(rect) => r.cursors.insert(origin, rect),
+            None => r.cursors.remove(&origin),
+        };
+    });
+}
+
+pub fn marked_text(origin: OriginKey) -> Option<String> {
+    REGISTRY.with(|r| r.borrow().marked.as_ref().filter(|(key, _)| *key == origin).map(|(_, text)| text.clone()))
+}
 
 /// IME state. `marked` is text still being composed; it is sent only when the IME commits it.
 pub struct Ime {
     events: PaseoTerminalInputEventSender,
     marked: String,
+    origin: OriginKey,
 }
 
 fn utf16_len(text: &str) -> usize {
@@ -25,8 +59,15 @@ fn utf16_len(text: &str) -> usize {
 }
 
 impl Ime {
-    fn commit(&mut self, text: &str) {
-        self.marked.clear();
+    fn set_marked(&mut self, text: &str, window: &mut Window) {
+        self.marked = text.to_owned();
+        let origin = self.origin;
+        REGISTRY.with(|r| r.borrow_mut().marked = (!text.is_empty()).then(|| (origin, text.to_owned())));
+        window.refresh();
+    }
+
+    fn commit(&mut self, text: &str, window: &mut Window) {
+        self.set_marked("", window);
         if text.is_empty() {
             return;
         }
@@ -49,20 +90,21 @@ impl EntityInputHandler for Ime {
         (!self.marked.is_empty()).then(|| 0..utf16_len(&self.marked))
     }
 
-    fn unmark_text(&mut self, _w: &mut Window, _cx: &mut Context<Self>) {
-        self.marked.clear();
+    fn unmark_text(&mut self, w: &mut Window, _cx: &mut Context<Self>) {
+        self.set_marked("", w);
     }
 
-    fn replace_text_in_range(&mut self, _range: Option<Range<usize>>, text: &str, _w: &mut Window, _cx: &mut Context<Self>) {
-        self.commit(text);
+    fn replace_text_in_range(&mut self, _range: Option<Range<usize>>, text: &str, w: &mut Window, _cx: &mut Context<Self>) {
+        self.commit(text, w);
     }
 
-    fn replace_and_mark_text_in_range(&mut self, _range: Option<Range<usize>>, new_text: &str, _sel: Option<Range<usize>>, _w: &mut Window, _cx: &mut Context<Self>) {
-        self.marked = new_text.to_owned();
+    fn replace_and_mark_text_in_range(&mut self, _range: Option<Range<usize>>, new_text: &str, _sel: Option<Range<usize>>, w: &mut Window, _cx: &mut Context<Self>) {
+        self.set_marked(new_text, w);
     }
 
     fn bounds_for_range(&mut self, _range: Range<usize>, element_bounds: Bounds<Pixels>, _w: &mut Window, _cx: &mut Context<Self>) -> Option<Bounds<Pixels>> {
-        Some(element_bounds)
+        let cursor = REGISTRY.with(|r| r.borrow().cursors.get(&origin_key(&element_bounds)).copied());
+        Some(cursor.unwrap_or(element_bounds))
     }
 
     fn character_index_for_point(&mut self, _point: gpui::Point<Pixels>, _w: &mut Window, _cx: &mut Context<Self>) -> Option<usize> {
@@ -83,18 +125,23 @@ pub fn ensure(shared: &Shared, events: &PaseoTerminalInputEventSender, window: &
         return (focus.handle.clone(), focus.ime.clone());
     }
     let handle = cx.focus_handle();
-    let ime = cx.new(|_| Ime { events: events.clone(), marked: String::new() });
+    let ime = cx.new(|_| Ime { events: events.clone(), marked: String::new(), origin: (0, 0) });
     let on_in = events.clone();
     let on_out = events.clone();
     let paste_handle = handle.clone();
     let paste_events = events.clone();
-    // An interceptor, not a key handler: the app menu owns cmd+v and consumes it before key dispatch.
+    // An interceptor, not a key handler: the app menu owns cmd+v and cmd+c and consumes them before key dispatch.
     let paste = cx.intercept_keystrokes(move |event, window, cx| {
         let stroke = &event.keystroke;
-        if stroke.modifiers.platform && stroke.key == "v" && paste_handle.is_focused(window) {
+        if !stroke.modifiers.platform || !paste_handle.is_focused(window) {
+            return;
+        }
+        if stroke.key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 paste_events.terminal_paste(OnTerminalPaste { text });
             }
+        } else if stroke.key == "c" {
+            paste_events.terminal_copy(OnTerminalCopy { requested: true });
         }
     });
     let subscriptions = vec![
@@ -140,6 +187,8 @@ pub fn element(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
+                    let origin = origin_key(&bounds);
+                    ime.update(cx, |ime, _| ime.origin = origin);
                     window.handle_input(&paint_handle, ElementInputHandler::new(bounds, ime.clone()), cx);
                 },
             )

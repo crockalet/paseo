@@ -21,6 +21,10 @@ interface PasteEvent {
   text: string;
 }
 
+interface CopyEvent {
+  requested: boolean;
+}
+
 interface FocusEvent {
   focused: boolean;
 }
@@ -29,6 +33,7 @@ interface NativeProps extends ViewProps {
   onTerminalInput?: CodegenTypes.DirectEventHandler<InputEvent>;
   onTerminalKey?: CodegenTypes.DirectEventHandler<KeyEvent>;
   onTerminalPaste?: CodegenTypes.DirectEventHandler<PasteEvent>;
+  onTerminalCopy?: CodegenTypes.DirectEventHandler<CopyEvent>;
   onFocusChange?: CodegenTypes.DirectEventHandler<FocusEvent>;
 }
 
