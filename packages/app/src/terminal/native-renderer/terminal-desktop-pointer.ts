@@ -266,6 +266,13 @@ export function createTerminalDesktopPointer(ports: TerminalDesktopPointerPorts)
       press = null;
     },
 
+    // xterm.js drops the selection on any user input (SelectionService onUserInput).
+    userInput() {
+      stopTimer();
+      press = null;
+      ports.onSelectionClear();
+    },
+
     wheel(input: TerminalWheelInput): boolean {
       const geometry = ports.getGeometry();
       if (!geometry) return false;

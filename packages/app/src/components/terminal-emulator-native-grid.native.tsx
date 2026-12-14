@@ -130,6 +130,7 @@ function NativeTerminalEmulator({
   const outputDrainRef = useRef<NativeTerminalOutputDrain | null>(null);
   const screenModelRef = useRef<TerminalScreenModel | null>(null);
   const selectionModelRef = useRef<TerminalSelectionModel>(createTerminalSelectionModel());
+  const desktopPointerRef = useRef<{ userInput: () => void } | null>(null);
   const selectionControllerRef = useRef<ReturnType<
     typeof createTerminalSelectionController
   > | null>(null);
@@ -417,7 +418,9 @@ function NativeTerminalEmulator({
   );
 
   const followOutputOnInput = useCallback(() => {
-    if (!TERMINAL_DESKTOP_POINTER || terminalScreenRef.current?.scroll.mode !== "scrolled") return;
+    if (!TERMINAL_DESKTOP_POINTER) return;
+    desktopPointerRef.current?.userInput();
+    if (terminalScreenRef.current?.scroll.mode !== "scrolled") return;
     const terminal = terminalRef.current;
     const model = screenModelRef.current;
     if (!terminal || !model) return;
@@ -757,6 +760,7 @@ function NativeTerminalEmulator({
       resolveSelectionViewport,
     ],
   );
+  desktopPointerRef.current = desktopPointer;
 
   const copySelectionToClipboard = useCallback(async () => {
     const terminal = terminalRef.current;

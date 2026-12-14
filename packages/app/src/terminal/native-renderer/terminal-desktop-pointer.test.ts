@@ -195,4 +195,20 @@ describe("desktop pointer", () => {
     pointer.wheel({ point: { x: 15, y: 25 }, deltaY: -1, deltaMode: 1 });
     expect(log).toEqual(['send "\\u001b[<64;2;2M"']);
   });
+
+  it("drops the selection on user input, as xterm.js does", () => {
+    const { pointer, log } = harness();
+    pointer.userInput();
+    expect(log).toEqual(["clear"]);
+  });
+
+  it("ends a drag in progress when input arrives", () => {
+    const { pointer, log } = harness();
+    pointer.press({ x: 5, y: 5 });
+    pointer.move({ x: 60, y: 5 });
+    log.length = 0;
+    pointer.userInput();
+    pointer.move({ x: 90, y: 5 });
+    expect(log).toEqual(["clear"]);
+  });
 });
