@@ -4772,6 +4772,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-terminal-gpui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "react-native-gpui",
+ "rn-gpui-module",
+ "rn-gpui-module-build",
+ "serde_json",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5730,6 +5741,7 @@ dependencies = [
 name = "rn-gpui-autolink"
 version = "0.1.0"
 dependencies = [
+ "paseo-terminal-gpui",
  "react-native-gpui",
  "rn-gpui-enriched-markdown",
  "rn-gpui-fs",

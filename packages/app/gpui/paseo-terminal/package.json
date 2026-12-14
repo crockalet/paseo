@@ -1,0 +1,10 @@
+{
+  "name": "paseo-terminal-gpui",
+  "version": "0.0.0",
+  "private": true,
+  "codegenConfig": {
+    "name": "PaseoTerminalSpec",
+    "type": "components",
+    "jsSrcsDir": "src"
+  }
+}

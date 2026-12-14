@@ -14,6 +14,7 @@ module.exports = {
   ),
   project: { desktop: {} },
   dependencies: {
+    "paseo-terminal-gpui": { root: path.resolve(__dirname, "paseo-terminal") },
     "react-native-enriched-markdown": {
       root: path.resolve(__dirname, "../../react-native-enriched-markdown"),
     },
